@@ -106,20 +106,20 @@
               </div>
             </div>
           </div>
-          <div v-if="MytaskId.length !== 0" style="display: flex; flex-direction: column; height: 100px; margin-top: 15px; background-color: rgba(0, 52, 152, 0.16);border: 1px solid rgba(0, 64, 147, 1);">
+          <div v-if="tasksByDock[dock.gateway.sn]" style="display: flex; flex-direction: column; height: 100px; margin-top: 15px; background-color: rgba(0, 52, 152, 0.16);border: 1px solid rgba(0, 64, 147, 1);">
                 <div style="display: flex; flex-direction: row;">
                     <div style="width: 140px; height: 60px;line-height: 60px;border: 1px solid rgba(0, 64, 147, 1);" >
-                      <div style="width: 120px; height: 40px; margin:10px 0 10px 10px; line-height: 40px; text-align: center; background-color: #43C575;"> {{ Mystatus }}</div>
+                      <div style="width: 120px; height: 40px; margin:10px 0 10px 10px; line-height: 40px; text-align: center; background-color: #43C575;"> {{ taskStatusLabel(tasksByDock[dock.gateway.sn].status) }}</div>
                     </div>
                     <div style="width: calc(100% - 140px ); height: 60px; display:flex;flex-direction: column;border: 1px solid rgba(0, 64, 147, 1); ">
-                      <span style="padding: 5px 10px 5px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ MytaskId }}</span>
-                      <span style="padding: 0 10px 5px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">执行时间:{{ execute_time }}</span>
+                      <span style="padding: 5px 10px 5px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ tasksByDock[dock.gateway.sn].job_id }}</span>
+                      <span style="padding: 0 10px 5px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">执行时间:{{ tasksByDock[dock.gateway.sn].execute_time }}</span>
                     </div>
                 </div>
                 <div style="height: 40px; width: 100%;display:flex;align-items: center;justify-content: center;">
                     <el-button style="width: 100px; height: 30px; border: 1px solid rgba(0, 64, 147, 1);  background-color: rgba(0, 52, 152, 0.16);" @click="toTask()">查看任务</el-button>
-                    <el-button  style="width: 100px; height: 30px;border: 1px solid rgba(0, 64, 147, 1);  background-color: rgba(0, 52, 152, 0.16);"  @click="showWayline()">查看航线</el-button>
-                    <el-button  style="width: 100px; height: 30px;border: 1px solid rgba(0, 64, 147, 1);  background-color: rgba(0, 52, 152, 0.16); color: #ff7875;"  @click="stopCurrentTask()">停止任务</el-button>
+                    <el-button  style="width: 100px; height: 30px;border: 1px solid rgba(0, 64, 147, 1);  background-color: rgba(0, 52, 152, 0.16);"  @click="showWayline(dock.gateway.sn)">查看航线</el-button>
+                    <el-button  style="width: 100px; height: 30px;border: 1px solid rgba(0, 64, 147, 1);  background-color: rgba(0, 52, 152, 0.16); color: #ff7875;"  @click="stopCurrentTask(dock.gateway.sn)">停止任务</el-button>
                 </div>
             </div>
         </div>
@@ -296,41 +296,19 @@ const plansData = reactive({
   data: [] as Task[]
 })
 
-const Mystatus = ref('')
-const MytaskId = ref('')
-const execute_time = ref('')
-const current_wayline = ref('')
-const task_zh = [
-  {
-    value: 'sent',
-    label: '任务已下发'
-  },
-  {
-    value: 'in_progress',
-    label: '任务执行中'
-  },
-  {
-    value: 'paused',
-    label: '任务暂停'
-  },
-  {
-    value: 'rejected',
-    label: '任务被拒绝'
-  },
-  {
-    value: 'canceled',
-    label: '任务被终止'
-  },
-  {
-    value: 'failed',
-    label: '任务失败'
-  },
-  {
-    value: 'ok',
-    label: '上传成功'
+const tasksByDock = computed(() => {
+  const tasks: Record<string, Task> = {}
+  for (const task of plansData.data) {
+    if (task.dock_sn && [TaskStatus.Carrying, TaskStatus.Paused].includes(task.status) && !tasks[task.dock_sn]) {
+      tasks[task.dock_sn] = task
+    }
   }
-]
-const current_task = ref('')
+  return tasks
+})
+
+function taskStatusLabel (status: TaskStatus) {
+  return status === TaskStatus.Paused ? '任务暂停' : '任务执行中'
+}
 
 // 设备任务执行进度更新
 function onTaskProgressWs (data: TaskProgressInfo) {
@@ -340,12 +318,6 @@ function onTaskProgressWs (data: TaskProgressInfo) {
     const taskItem = plansData.data.find(task => task.job_id === bid)
     if (!taskItem) return
     if (status) {
-      const selectedStatus = task_zh.find(item => item.value === status)
-      Mystatus.value = selectedStatus.label
-      MytaskId.value = taskItem.job_id
-      execute_time.value = taskItem.execute_time
-      current_wayline.value = taskItem.file_id
-      current_task.value = taskItem
       taskItem.status = TaskProgressWsStatusMap[status]
       // 执行中，更新进度
       if (status === TaskProgressStatus.Sent || status === TaskProgressStatus.inProgress) {
@@ -503,18 +475,20 @@ function toRemoteDebug (e: any, device: OnlineDevice, isDock: boolean, isClick: 
   localStorage.setItem('osdInfo', JSON.stringify(osdVisible.value))
 
   // 设置航线信息
-  localStorage.setItem('currentTask', JSON.stringify(current_task.value))
+  localStorage.setItem('currentTask', JSON.stringify(tasksByDock.value[device.gateway.sn] || ''))
 
   router.push({ path: '/remoteDebug', state: { name: '' } })
 }
 
 // 地图显示航线
-function showWayline () {
+function showWayline (dockSn: string) {
+  const task = tasksByDock.value[dockSn]
+  if (!task) return
   const waylineId = store.state.waylineInfo
-  if (waylineId.id === current_wayline.value) {
+  if (waylineId.id === task.file_id) {
     waylineId.update_time = Math.floor(Date.now() / 1000)
   }
-  waylineId.id = current_wayline.value
+  waylineId.id = task.file_id
   store.commit('SET_SELECT_WAYLINE_INFO', waylineId)
 }
 
@@ -522,19 +496,20 @@ function toTask () {
   router.push({ path: '/task' })
 }
 
-function stopCurrentTask () {
-  if (!MytaskId.value) {
+function stopCurrentTask (dockSn: string) {
+  const task = tasksByDock.value[dockSn]
+  if (!task) {
     return
   }
-  if (!window.confirm(`确定要停止当前任务 ${MytaskId.value} 吗？`)) {
+  if (!window.confirm(`确定要停止当前任务 ${task.job_id} 吗？`)) {
     return
   }
-  stopTask(workspaceId.value, MytaskId.value).then(res => {
+  stopTask(workspaceId.value, task.job_id).then(res => {
     if (res.code !== 0) {
       return
     }
     message.success('停止任务指令已下发')
-    MytaskId.value = ''
+    task.status = TaskStatus.CanCel
     getPlans()
   })
 }

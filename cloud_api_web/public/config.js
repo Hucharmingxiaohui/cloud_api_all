@@ -37,7 +37,7 @@ const CURRENT_CONFIG = {
   droneLocation: [103.5482592735524, 24.754279202270375],
 
   // 系统名称
-  sysName: '东方电子无人机管控平台',
+  sysName: '无人机管控平台',
   // 工地巡检菜单模式：true 隐藏风机/光伏管理、点位管理、EUA设备监控及风机/光伏/EUA计划
   // 仅控制菜单展示，不删除历史数据；修改后刷新浏览器生效
   constructionOnly: false,
