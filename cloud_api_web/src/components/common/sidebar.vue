@@ -149,6 +149,7 @@
 <script lang="ts" setup>
 import { createVNode, defineComponent, ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { getRoot } from '/@/root'
+import { useMyStore } from '/@/store'
 import { ERouterName, ELocalStorageKey } from '/@/types'
 import { routes } from '/@/router'
 import { Avatar, UserFilled } from '@element-plus/icons-vue'
@@ -159,6 +160,7 @@ const router = useRouter()
 const route = useRoute()
 const STORAGE_KEY = 'menu-active-index' // 存储和读取的key
 const root = getRoot()
+const store = useMyStore()
 const selected = ref<string>(root.$route.path) // 跳转
 const username = ref(localStorage.getItem(ELocalStorageKey.Username)) // 从本地获取登录用户名
 interface IOptions {
@@ -351,6 +353,7 @@ watch(() => route.path, (newPath) => {
 }, { immediate: true })
 
 const logout = () => {
+  store.commit('CLEAR_CONTROL_OSD')
   localStorage.clear()
   root.$router.push('/' + ERouterName.PROJECT)
 }

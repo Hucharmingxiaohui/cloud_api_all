@@ -40,12 +40,14 @@
 import { message } from 'ant-design-vue'
 import { defineComponent, onMounted, ref } from 'vue'
 import { getRoot } from '/@/root'
+import { useMyStore } from '/@/store'
 import { getPlatformInfo } from '/@/api/manage'
 import { ELocalStorageKey, ERouterName } from '/@/types'
 import { UserOutlined, ExportOutlined } from '@ant-design/icons-vue'
 import JiuTian from '/@/assets/icons/jiutian.png'
 
 const root = getRoot()
+const store = useMyStore()
 
 interface IOptions {
   key: number
@@ -85,6 +87,7 @@ function selectedRoute (path: string) {
 }
 
 const logout = () => {
+  store.commit('CLEAR_CONTROL_OSD')
   localStorage.clear()
   root.$router.push('/' + ERouterName.PROJECT)
 }

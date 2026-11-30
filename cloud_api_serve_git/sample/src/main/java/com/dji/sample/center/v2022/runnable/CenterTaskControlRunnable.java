@@ -75,7 +75,8 @@ public class CenterTaskControlRunnable extends CenterMessageBaseRunnable {
         try {
             com.dji.sample.df.centerOrdinary.CenterOrdinaryTaskEntity execution = AppContext
                     .getBean(com.dji.sample.df.centerOrdinary.CenterPatrolService.class)
-                    .immediate(centerCode, commandSimple.getCode());
+                    .immediate(centerCode, commandSimple.getCode(),
+                            com.dji.sample.df.centerOrdinary.CenterPatrolCommandKey.from(commandSimple));
             sendTaskControlResponse(execution.executionId(), "200");
         } catch (Exception ex) {
             log.warn("上级立即执行拒绝或状态未确认: taskCode={}, reason={}", commandSimple.getCode(), ex.getMessage(), ex);

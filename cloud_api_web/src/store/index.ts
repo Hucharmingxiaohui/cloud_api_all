@@ -7,7 +7,7 @@ import { LayerType } from '/@/types/mapLayer'
 import { WaylineFile } from '/@/types/wayline'
 import { DevicesCmdExecuteInfo } from '/@/types/device-cmd'
 import { FlightAreaStatus } from '../api/flight-area'
-import { isOsdOffline, mergeOsd } from './osd'
+import { canClearDockDrone, hasOsdData, isOsdOffline, mergeOsd } from './osd'
 
 const initStateFunc = () => ({
   Layers: [
@@ -99,6 +99,7 @@ const initStateFunc = () => ({
     }
   },
   deviceState: {
+    droneDockSource: {} as Record<string, string>,
     // remote controller, dock
     gatewayInfo: {} as {
       [sn: string]: GatewayOsd
@@ -159,6 +160,10 @@ const mutations: MutationTree<RootStateType> = {
     state.Imgs = info
   },
   SET_DEVICE_INFO (state, info) {
+    if (!info?.sn || !hasOsdData(info.host)) return
+    if (!state.deviceState.deviceInfo[info.sn] && Object.keys(info.host || {}).length > 0) {
+      console.info('[控制台OSD] 收到无人机遥测，建立快照', { droneSn: info.sn })
+    }
     state.deviceState.deviceInfo[info.sn] = mergeOsd(state.deviceState.deviceInfo[info.sn], info.host)
     state.deviceState.currentSn = info.sn
     state.deviceState.currentType = EDeviceTypeName.Aircraft
@@ -169,7 +174,7 @@ const mutations: MutationTree<RootStateType> = {
     state.deviceState.currentType = EDeviceTypeName.Gateway
   },
   SET_DOCK_INFO (state, info) {
-    if (Object.keys(info.host).length === 0) {
+    if (!info?.sn || !hasOsdData(info.host)) {
       return
     }
     if (!state.deviceState.dockInfo[info.sn]) {
@@ -180,9 +185,21 @@ const mutations: MutationTree<RootStateType> = {
     const dock = state.deviceState.dockInfo[info.sn]
     if (info.host.mode_code !== undefined) {
       dock.basic_osd = mergeOsd(dock.basic_osd, info.host)
-      const subDevice = dock.basic_osd.sub_device
-      if (subDevice?.device_sn && isOsdOffline(subDevice.device_online_status)) {
-        delete state.deviceState.deviceInfo[subDevice.device_sn]
+      // 离线是本次报文的事件，不能用合并后残留的 false 反复删除新收到的无人机遥测。
+      const subDevice = info.host.sub_device
+      const droneSn = subDevice?.device_sn || dock.basic_osd.sub_device?.device_sn
+      if (droneSn && (subDevice?.device_online_status === true || subDevice?.device_online_status === 1)) {
+        const previousDock = state.deviceState.droneDockSource[droneSn]
+        if (previousDock && previousDock !== info.sn) {
+          console.info('[控制台OSD] 无人机遥测来源机场切换', { droneSn, previousDock, dockSn: info.sn })
+        }
+        state.deviceState.droneDockSource[droneSn] = info.sn
+      }
+      if (droneSn && isOsdOffline(subDevice?.device_online_status) && canClearDockDrone(state.deviceState, info.sn, droneSn)) {
+        if (state.deviceState.deviceInfo[droneSn]) {
+          console.info('[控制台OSD] 当前来源机场明确上报子设备离线，清空无人机快照', { dockSn: info.sn, droneSn, status: subDevice.device_online_status })
+        }
+        delete state.deviceState.deviceInfo[droneSn]
       }
       return
     }
@@ -216,11 +233,15 @@ const mutations: MutationTree<RootStateType> = {
     state.deviceStatusEvent.deviceOnline = info
   },
   SET_DEVICE_OFFLINE (state, info) {
+    if (state.deviceState.deviceInfo[info.sn] || state.deviceState.dockInfo[info.sn] || state.deviceState.gatewayInfo[info.sn]) {
+      console.info('[控制台OSD] 收到WS设备离线，清空对应设备快照', { sn: info.sn })
+    }
     state.deviceStatusEvent.deviceOffline = info
     const droneSn = state.deviceState.dockInfo[info.sn]?.basic_osd?.sub_device?.device_sn
-    if (droneSn) {
+    if (droneSn && canClearDockDrone(state.deviceState, info.sn, droneSn)) {
       delete state.deviceState.deviceInfo[droneSn]
     }
+    delete state.deviceState.droneDockSource[info.sn]
     delete state.deviceState.gatewayInfo[info.sn]
     delete state.deviceState.deviceInfo[info.sn]
     delete state.deviceState.dockInfo[info.sn]
@@ -237,6 +258,10 @@ const mutations: MutationTree<RootStateType> = {
   },
   SET_SELECT_WAYLINE_INFO (state, info) {
     state.waylineInfo = info
+  },
+  CLEAR_CONTROL_OSD (state) {
+    state.deviceState = initStateFunc().deviceState
+    state.osdVisible = initStateFunc().osdVisible
   },
   SET_SELECT_DOCK_INFO (state, info) {
     state.dockInfo = info

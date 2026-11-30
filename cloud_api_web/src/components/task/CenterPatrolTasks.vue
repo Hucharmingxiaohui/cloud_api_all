@@ -7,6 +7,9 @@
       <el-table-column prop="taskName" label="任务名称" />
       <el-table-column prop="subCode" label="厂站" />
       <el-table-column prop="centerCode" label="上级中心" />
+      <el-table-column label="执行方式"><template #default="{ row }">{{ row.scheduleMode === 'CYCLE' ? '周期' : '固定' }}</template></el-table-column>
+      <el-table-column prop="ruleSummary" label="规则（北京时间）" min-width="260" />
+      <el-table-column label="下次安排" min-width="180"><template #default="{ row }">{{ row.nextTime ? new Date(row.nextTime).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '无后续安排' }}</template></el-table-column>
       <el-table-column label="状态"><template #default="{ row }">{{ ['启用', '停用', '已删除'][row.isenable] }}</template></el-table-column>
       <el-table-column label="操作" width="310"><template #default="{ row }">
         <el-button :disabled="busy || row.isenable !== 1" @click="change(row.id, 0)">启用</el-button>

@@ -4,6 +4,18 @@ export function isOsdOffline (status: unknown): boolean {
   return status === false || status === 0
 }
 
+export function hasOsdData (value: unknown): boolean {
+  if (value === undefined || value === null || value === '') return false
+  if (Array.isArray(value)) return true
+  if (typeof value === 'object') return Object.values(value).some(hasOsdData)
+  return true
+}
+
+// 只有明确接管过该无人机的新机场，才能阻止旧机场的离线消息清空快照。
+export function canClearDockDrone (state: RootStateType['deviceState'], dockSn: string, droneSn: string): boolean {
+  return !state.droneDockSource[droneSn] || state.droneDockSource[droneSn] === dockSn
+}
+
 // OSD 是增量上报；空值不覆盖已上报值，0/false 和显式空数组仍是有效更新。
 export function mergeOsd<T> (previous: T, incoming: T): T {
   const result = { ...previous } as any
@@ -29,8 +41,7 @@ export function selectControlOsd (state: RootStateType['deviceState'], selected:
   return {
     gateway: state.gatewayInfo[gatewaySn],
     dock,
-    device: selected.is_dock && isOsdOffline(subDevice?.device_online_status)
-      ? undefined
-      : state.deviceInfo[droneSn || '']
+    // 明确离线时 mutation 已删除快照；新的真实无人机 OSD 不应被机场缓存的旧离线标记屏蔽。
+    device: state.deviceInfo[droneSn || '']
   }
 }

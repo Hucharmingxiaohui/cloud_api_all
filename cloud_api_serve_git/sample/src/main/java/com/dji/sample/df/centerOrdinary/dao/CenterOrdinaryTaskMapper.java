@@ -8,6 +8,13 @@ import java.util.List;
 
 @Mapper
 public interface CenterOrdinaryTaskMapper extends BaseMapper<CenterOrdinaryTaskEntity> {
+    @Update("UPDATE df_center_ordinary_task SET status='SUPERSEDED',message='规则更新，未领取旧安排作废' WHERE upper_plan_id=#{plan} AND status IN ('SCHEDULED','DISABLED') AND claimed_time IS NULL")
+    int supersedePending(@Param("plan") long plan);
+    @Select("SELECT id FROM df_center_ordinary_task WHERE upper_plan_id=#{plan} AND status IN ('DISPATCHING','UNKNOWN') FOR UPDATE")
+    List<Long> uncertainIds(@Param("plan") long plan);
+    default int uncertain(long plan) { return uncertainIds(plan).size(); }
+    @Select("SELECT * FROM df_center_ordinary_task WHERE upper_plan_id=#{plan} AND scheduled_time=#{time} FOR UPDATE")
+    CenterOrdinaryTaskEntity findOccurrence(@Param("plan") long plan, @Param("time") long time);
     @Select("SELECT COUNT(*) FROM df_center_ordinary_task WHERE plan_type=5 AND eua_record_id=#{record} AND status='DISPATCHING'")
     int pendingEuaDispatch(@Param("record") long record);
     @Update("UPDATE df_center_ordinary_task SET eua_record_id=#{record} WHERE id=#{id} AND plan_type=5 AND status='DISPATCHING' AND eua_record_id IS NULL")
