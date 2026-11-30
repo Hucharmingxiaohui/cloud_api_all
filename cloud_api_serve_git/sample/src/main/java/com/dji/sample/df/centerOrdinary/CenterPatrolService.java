@@ -62,8 +62,20 @@ public class CenterPatrolService {
                 return p.getExecutionId()==null ? null : tasks.selectById(p.getExecutionId());
             }
             if (Integer.valueOf(2).equals(p.getIsenable())) throw new IllegalArgumentException("上级计划已删除，不可重新启用");
+            CenterPatrolSchedule schedule = new CenterPatrolSchedule(c);
+            if (!schedule.isCycle()) {
+                long fixedTime = CenterPatrolSchedule.parse(c.getFixed_start_time());
+                if (schedule.next(fixedTime-1)==null) {
+                    log.warn("上级固定安排落入排除时段，拒绝接收: planId={}, fixedStartTime={}", p.getId(), c.getFixed_start_time());
+                    throw new IllegalArgumentException("固定执行时间落入invalid排除时段，拒绝接收");
+                }
+            }
+            if (schedule.isCycle() || "CYCLE".equals(p.getScheduleMode())) {
+                if (!isOrdinary(c)) throw new IllegalArgumentException("周期仅支持普通航线plan_type=3，其它任务保持固定方式");
+                return acceptRecurring(p, c, sub, schedule);
+            }
             long time=ordinary.parseTime(c.getFixed_start_time());
-            CenterOrdinaryTaskEntity old=tasks.findIdentity(sub, c.getTask_code(), time);
+            CenterOrdinaryTaskEntity old=tasks.findOccurrence(p.getId(), time);
             if (old!=null) {
                 if (!Objects.equals(old.getUpperPlanId(), p.getId())) throw new IllegalArgumentException("跨中心任务标识冲突，拒绝覆盖");
                 CenterTaskCommandItem previous=JSON.parseObject(p.getCommandJson(), CenterTaskCommandItem.class);
@@ -74,7 +86,9 @@ public class CenterPatrolService {
                     if (time<=System.currentTimeMillis()) throw new IllegalArgumentException("安排已过期，禁止补飞");
                     tasks.finish(old.getId(), "DISABLED", "SCHEDULED", "重新启用原安排，保留快照");
                 }
-                p.setIsenable(0); plans.updateById(p);
+                p.setIsenable(0);
+                p.setNextTime("SCHEDULED".equals(tasks.selectById(old.getId()).getStatus()) ? time : null);
+                plans.updateById(p);
                 return tasks.selectById(old.getId());
             }
             if (p.getExecutionId()!=null) {
@@ -87,10 +101,80 @@ public class CenterPatrolService {
             if (tasks.insert(record)!=1) throw new IllegalStateException("上级执行安排保存失败");
             p.setTaskName(c.getTask_name()); p.setCommandJson(JSON.toJSONString(c)); p.setIsenable(0);
             p.setWorkspaceId(record.getWorkspaceId()); p.setExecutionId(record.getId());
+            p.setScheduleMode("FIXED"); p.setRuleSummary(schedule.summary()); p.setNextTime(time);
             if (plans.updateById(p)!=1) throw new IllegalStateException("上级计划保存失败");
             log.info("上级巡视计划已冻结: planId={}, taskCode={}, executionRecordId={}, planType={}",p.getId(),p.getTaskCode(),record.getId(),record.getPlanType());
             return record;
         });
+    }
+
+    private boolean isOrdinary(CenterTaskCommandItem c) {
+        return c.getDevice_level()==3 && ordinary.enabled()
+                && (c.getDevice_list()==null || c.getDevice_list().contains(",") || !c.getDevice_list().trim().endsWith("-bay"));
+    }
+
+    private CenterOrdinaryTaskEntity acceptRecurring(CenterPatrolPlan p, CenterTaskCommandItem c, String sub, CenterPatrolSchedule rule) {
+        CenterTaskCommandItem previous = StringUtils.hasText(p.getCommandJson()) ? JSON.parseObject(p.getCommandJson(), CenterTaskCommandItem.class) : null;
+        if (previous != null) {
+            if (new CenterPatrolSchedule(previous).summary().equals(rule.summary())
+                    && Objects.equals(previous.getDevice_list(),c.getDevice_list())
+                    && previous.getDevice_level()==c.getDevice_level()
+                    && Objects.equals(previous.getTask_name(),c.getTask_name())) {
+                if (!Integer.valueOf(0).equals(p.getIsenable())) changeLocked(p, 0);
+                log.info("上级周期101重复消息，保留快照与历史: planId={}", p.getId());
+                return p.getExecutionId()==null ? null : tasks.selectById(p.getExecutionId());
+            }
+        }
+        if (tasks.uncertain(p.getId())>0) throw new IllegalArgumentException("同计划存在未确认执行，须人工核验后才能更新规则");
+        Long referenced = plans.referencedPendingExecution(p.getId());
+        if (referenced != null) {
+            log.warn("上级规则更新拒绝：未领取安排已绑定持久立即命令，须核验或完成原命令: planId={}, executionId={}", p.getId(), referenced);
+            throw new IllegalArgumentException("未领取安排已被立即命令引用，请先核验或完成原命令，禁止更新冻结快照");
+        }
+        CenterOrdinaryTaskEntity frozen = ordinary.freeze(c, sub, rule.isCycle());
+        tasks.supersedePending(p.getId());
+        p.setTaskName(c.getTask_name()); p.setCommandJson(JSON.toJSONString(c)); p.setIsenable(0);
+        p.setWorkspaceId(frozen.getWorkspaceId()); p.setFrozenJson(JSON.toJSONString(frozen));
+        p.setScheduleMode(rule.isCycle() ? "CYCLE" : "FIXED"); p.setRuleSummary(rule.summary());
+        advance(p, System.currentTimeMillis());
+        log.info("上级周期规则及独立模板点位快照已保存: planId={}, nextTime={}；无匹配允许保存，不补飞", p.getId(), p.getNextTime());
+        return p.getExecutionId()==null ? null : tasks.selectById(p.getExecutionId());
+    }
+
+    /** 必须持有计划行锁；未来安排和next指针在同一领取事务提交。 */
+    private void advance(CenterPatrolPlan p, long after) {
+        CenterPatrolSchedule rule = new CenterPatrolSchedule(JSON.parseObject(p.getCommandJson(), CenterTaskCommandItem.class));
+        Long next = rule.next(after);
+        CenterOrdinaryTaskEntity record = null;
+        while (next != null) {
+            record = tasks.findOccurrence(p.getId(), next);
+            if (record != null && "SUPERSEDED".equals(record.getStatus()) && record.getClaimedTime()==null) {
+                // 仅替换从未领取的未来安排；已经领取的执行记录和快照绝不修改。
+                Long id = record.getId();
+                record = JSON.parseObject(p.getFrozenJson(), CenterOrdinaryTaskEntity.class);
+                record.setId(id); record.setUpperPlanId(p.getId()); record.setScheduledTime(next);
+                record.setFixedStartTime(CenterPatrolSchedule.format(next)); record.setStatus("SCHEDULED");
+                if (tasks.updateById(record)!=1) throw new IllegalStateException("未来安排快照更新失败");
+                break;
+            }
+            if (record != null && "DISABLED".equals(record.getStatus()) && record.getClaimedTime()==null) {
+                if (tasks.finish(record.getId(), "DISABLED", "SCHEDULED", "从现在重算后重新启用未来原定点")!=1)
+                    throw new IllegalStateException("未来安排启用失败");
+                break;
+            }
+            if (record == null) {
+                record = JSON.parseObject(p.getFrozenJson(), CenterOrdinaryTaskEntity.class);
+                record.setId(null); record.setUpperPlanId(p.getId()); record.setScheduledTime(next);
+                record.setFixedStartTime(CenterPatrolSchedule.format(next)); record.setStatus("SCHEDULED");
+                if (tasks.insert(record)!=1) throw new IllegalStateException("周期安排保存失败");
+                break;
+            }
+            // 已消费或被替换的历史原定点永不复用，避免再次起飞。
+            next = rule.next(next); record = null;
+        }
+        p.setNextTime(next); p.setExecutionId(record == null ? null : record.getId());
+        if (plans.updateById(p)!=1) throw new IllegalStateException("周期next推进失败");
+        log.info("上级周期安排已事务推进: planId={}, nextTime={}, executionId={}", p.getId(), next, p.getExecutionId());
     }
 
     private CenterOrdinaryTaskEntity freeze(CenterTaskCommandItem c,String sub) {
@@ -173,7 +257,15 @@ public class CenterPatrolService {
             if(state==2) return;
             throw new IllegalArgumentException("已删除计划不可操作");
         }
-        if(p.getExecutionId()!=null) {
+        if ("CYCLE".equals(p.getScheduleMode())) {
+            if (state==0 && !Integer.valueOf(0).equals(p.getIsenable())) {
+                if (tasks.uncertain(p.getId())>0) throw new IllegalArgumentException("存在UNKNOWN或领取未确认执行，请人工核验");
+                p.setIsenable(0); advance(p, System.currentTimeMillis());
+            } else if (state!=0) {
+                if (p.getExecutionId()!=null) tasks.finish(p.getExecutionId(),"SCHEDULED",state==2?"DELETED":"DISABLED","阻止未来安排，不停止飞行");
+                p.setExecutionId(null); p.setNextTime(null);
+            }
+        } else if(p.getExecutionId()!=null) {
             CenterOrdinaryTaskEntity r=tasks.selectById(p.getExecutionId());
             if(state==0 && r!=null && "DISABLED".equals(r.getStatus())) {
                 if(r.getScheduledTime()<=System.currentTimeMillis()) throw new IllegalArgumentException("安排已过期，禁止补飞");
@@ -182,17 +274,35 @@ public class CenterPatrolService {
                 tasks.finish(r.getId(),"SCHEDULED",state==2?"DELETED":"DISABLED","禁止未开始安排；不代表停止正在飞行任务");
                 if(state==2) tasks.finish(r.getId(),"DISABLED","DELETED","软删除未开始安排");
             }
+            p.setNextTime(state==0 && r!=null && ("DISABLED".equals(r.getStatus()) || "SCHEDULED".equals(r.getStatus())) ? r.getScheduledTime() : null);
         }
         p.setIsenable(state); if(plans.updateById(p)!=1) throw new IllegalStateException("启停保存失败");
         log.info("上级巡视计划状态变更: planId={}, isenable={}；仅阻止未领取安排，不停止飞行",p.getId(),state);
     }
 
     public CenterOrdinaryTaskEntity immediate(String center,String code) {
+        return immediate(center, code, null);
+    }
+
+    public CenterOrdinaryTaskEntity immediate(String center,String code,String commandKey) {
         List<CenterPatrolPlan> candidates=plans.controlCandidates(center,code);
         if(candidates.size()!=1) throw new IllegalArgumentException("任务未下发或跨厂站编码歧义，拒绝立即执行");
         CenterPatrolPlan p=candidates.get(0);
-        if(!Integer.valueOf(0).equals(p.getIsenable()) || p.getExecutionId()==null) throw new IllegalArgumentException("任务未启用或无安排");
-        return dispatch(p.getExecutionId(),true);
+        Long id = tx.execute(s -> {
+            CenterPatrolPlan locked = plans.lock(p.getId());
+            if (StringUtils.hasText(commandKey)) {
+                Long prior = plans.commandExecution(locked.getId(), commandKey);
+                if (prior != null) return prior;
+            } else if ("CYCLE".equals(locked.getScheduleMode())) {
+                throw new IllegalArgumentException("周期立即执行缺少稳定消息身份Time/SendCode，无法区分重发与新命令，拒绝消费");
+            }
+            if (!Integer.valueOf(0).equals(locked.getIsenable()) || locked.getExecutionId()==null)
+                throw new IllegalArgumentException("任务未启用或无后续安排");
+            if (StringUtils.hasText(commandKey) && plans.rememberCommand(locked.getId(),commandKey,locked.getExecutionId())!=1)
+                throw new IllegalStateException("立即命令身份持久化失败");
+            return locked.getExecutionId();
+        });
+        return dispatch(id,true);
     }
 
     public CenterOrdinaryTaskEntity dispatch(long id,boolean immediate) {
@@ -201,12 +311,20 @@ public class CenterPatrolService {
             if(first==null || first.getUpperPlanId()==null) return null;
             CenterPatrolPlan p=plans.lock(first.getUpperPlanId());
             if(p==null || !Integer.valueOf(0).equals(p.getIsenable()) || !Objects.equals(p.getExecutionId(),id)) return null;
+            if (tasks.uncertain(p.getId())>0) {
+                log.warn("上级计划存在DISPATCHING/UNKNOWN，阻止继续盲飞: planId={}, recordId={}", p.getId(),id);
+                return null;
+            }
             int count=immediate?tasks.claimImmediate(id,System.currentTimeMillis()):tasks.claim(id,System.currentTimeMillis());
+            if (count==1) {
+                if ("CYCLE".equals(p.getScheduleMode())) advance(p, Math.max(System.currentTimeMillis(),first.getScheduledTime()));
+                else { p.setNextTime(null); plans.updateById(p); }
+            }
             return count==1?tasks.selectById(id):null;
         });
         if(claimed!=null) {
             log.info("上级巡视安排已原子领取: recordId={}, immediate={}",id,immediate);
-            if(!immediate && System.currentTimeMillis()-claimed.getScheduledTime()>60_000L)
+            if((!immediate || Integer.valueOf(3).equals(claimed.getPlanType())) && System.currentTimeMillis()-claimed.getScheduledTime()>60_000L)
                 tasks.finish(id,"DISPATCHING","EXPIRED","错过定时时间超过60秒，禁止补飞");
             else if(Integer.valueOf(5).equals(claimed.getPlanType())) executeEua(claimed);
             else ordinary.executeClaimed(claimed,immediate);

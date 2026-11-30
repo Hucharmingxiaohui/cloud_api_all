@@ -16,5 +16,11 @@ public class CenterPatrolPlan {
     private String workspaceId;
     private Integer isenable;
     private String commandJson;
+    @TableField(updateStrategy = FieldStrategy.IGNORED)
     private Long executionId;
+    private String scheduleMode;
+    private String ruleSummary;
+    private String frozenJson;
+    @TableField(updateStrategy = FieldStrategy.IGNORED)
+    private Long nextTime;
 }

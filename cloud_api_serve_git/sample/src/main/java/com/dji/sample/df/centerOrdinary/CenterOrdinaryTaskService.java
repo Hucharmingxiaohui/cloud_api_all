@@ -18,7 +18,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
-import java.text.*;
 import java.time.Clock;
 import java.util.*;
 
@@ -57,13 +56,17 @@ public class CenterOrdinaryTaskService {
     }
 
     CenterOrdinaryTaskEntity freeze(CenterTaskCommandItem command, String subCode) {
+        return freeze(command, subCode, false);
+    }
+
+    CenterOrdinaryTaskEntity freeze(CenterTaskCommandItem command, String subCode, boolean cycle) {
         if (!enabled()) throw new IllegalStateException("上级普通航线点位任务开关未开启");
         if (!StringUtils.hasText(subCode) || !StringUtils.hasText(command.getTask_code()) || !StringUtils.hasText(command.getTask_name()))
             throw new IllegalArgumentException("厂站、上级任务编码及名称不能为空");
         List<String> codes = CenterOrdinarySelection.codes(command.getDevice_list());
-        long time = parseTime(command.getFixed_start_time());
+        long time = cycle ? 0L : parseTime(command.getFixed_start_time());
         String codesJson = JSON.toJSONString(codes);
-        if (time <= clock.millis()) throw new IllegalArgumentException("定时时间已过期，拒绝立即起飞");
+        if (!cycle && time <= clock.millis()) throw new IllegalArgumentException("定时时间已过期，拒绝立即起飞");
         List<UniPoint> selected = points.selectList(new QueryWrapper<UniPoint>().eq("sub_code", subCode).in("point_code", codes).orderByAsc("point_code"));
         CenterOrdinarySelection.freeze(command.getDevice_list(), subCode, selected);
         String route = selected.get(0).getWaylineId();
@@ -88,13 +91,7 @@ public class CenterOrdinaryTaskService {
     }
 
     long parseTime(String text) {
-        SimpleDateFormat format = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss");
-        format.setLenient(false);
-        ParsePosition position = new ParsePosition(0);
-        Date date = text == null ? null : format.parse(text, position);
-        if (date == null || position.getIndex()!=text.length() || !format.format(date).equals(text))
-            throw new IllegalArgumentException("fixed_start_time必须为yyyy-MM-dd HH:mm:ss本地协议时间");
-        return date.getTime();
+        return CenterPatrolSchedule.parse(text);
     }
 
     @Scheduled(fixedDelay = 1000)
