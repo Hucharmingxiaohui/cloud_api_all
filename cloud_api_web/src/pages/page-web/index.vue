@@ -52,8 +52,9 @@ import { reactive, computed, UnwrapRef, ref } from 'vue'
 import { login, LoginBody } from '/@/api/manage'
 import { getRoot } from '/@/root'
 import { ELocalStorageKey, ERouterName, EUserType } from '/@/types'
-import router from '/@/router'
+import router, { routes, workspaceLanding } from '/@/router'
 import { CURRENT_CONFIG } from '/@/api/http/config'
+import { hasMenuRestrictions } from '/@/utils/menu'
 import { log } from 'console'
 import axios from 'axios'
 const root = getRoot()
@@ -104,7 +105,7 @@ const onSubmit = async (e: any) => {
       loading.value = false
       // 跳转到成员页面
       localStorage.setItem(STORAGE_KEY, 'devices')
-      root.$router.push(ERouterName.DEVICES)
+      root.$router.push(hasMenuRestrictions(routes, CURRENT_CONFIG) ? (workspaceLanding || '/' + ERouterName.WORKSPACE) : ERouterName.DEVICES)
     } else {
       loading.value = false
       message.error(result.message)

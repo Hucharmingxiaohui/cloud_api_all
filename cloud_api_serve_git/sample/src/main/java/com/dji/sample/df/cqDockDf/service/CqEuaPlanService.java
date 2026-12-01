@@ -74,6 +74,12 @@ public class CqEuaPlanService {
     @Resource
     private CqDockPictureReportService pictureReportService;
 
+    @Resource
+    private com.dji.sample.wayline.dao.IWaylineFileMapper exportRoutes;
+
+    @Resource
+    private com.dji.sample.df.manageDf.dao.IWorkspaceMapperDf exportWorkspaces;
+
     static String beijingTime(Date date, String pattern) {
         SimpleDateFormat format = new SimpleDateFormat(pattern);
         format.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Shanghai"));
@@ -349,6 +355,10 @@ public class CqEuaPlanService {
         if (row == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "图片记录不存在");
         }
+        return taskPictureResource(row, analysis);
+    }
+
+    private org.springframework.core.io.Resource taskPictureResource(CqDockTaskPictureEntity row, boolean analysis) {
         String storedPath = analysis ? row.getAnalysisImageUrl() : row.getLocalPath();
         if (!StringUtils.hasText(storedPath) || !StringUtils.hasText(fjFileConfig.getRecfilePath())) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "图片尚未生成或不可用");
@@ -379,6 +389,92 @@ public class CqEuaPlanService {
             return new FileSystemResource(path);
         } catch (java.io.IOException | java.nio.file.InvalidPathException e) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "图片文件不存在", e);
+        }
+    }
+
+    public Path exportTaskPictures(CqEuaTaskPictureListRequest request, String workspace) {
+        if (!StringUtils.hasText(workspace)) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "请先登录工作空间");
+        if (request == null || (!StringUtils.hasText(request.getBusinessId()) && !StringUtils.hasText(request.getEuaTaskId()))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "任务编码或EUA任务ID不能为空");
+        }
+        List<CqDockTaskRecordEntity> records = cqDockTaskRecordMapper.selectList(new LambdaQueryWrapper<CqDockTaskRecordEntity>()
+                .eq(StringUtils.hasText(request.getBusinessId()), CqDockTaskRecordEntity::getBusinessId, request.getBusinessId())
+                .eq(!StringUtils.hasText(request.getBusinessId()), CqDockTaskRecordEntity::getEuaTaskId, request.getEuaTaskId()));
+        if (records.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "任务记录不存在");
+        if (records.size() != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "任务标识不唯一");
+        CqDockTaskRecordEntity record = records.get(0);
+        if (!StringUtils.hasText(record.getBusinessId()) || (StringUtils.hasText(request.getEuaTaskId())
+                && !java.util.Objects.equals(request.getEuaTaskId(), record.getEuaTaskId()))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "任务编码与EUA任务ID不匹配");
+        }
+        List<com.dji.sample.wayline.model.entity.WaylineFileEntity> routes = StringUtils.hasText(record.getRouteId())
+                ? exportRoutes.selectList(new LambdaQueryWrapper<com.dji.sample.wayline.model.entity.WaylineFileEntity>()
+                .eq(com.dji.sample.wayline.model.entity.WaylineFileEntity::getWaylineId, record.getRouteId()).last("LIMIT 2"))
+                : java.util.Collections.emptyList();
+        if (!routes.isEmpty()) {
+            if (routes.size() != 1 || !java.util.Objects.equals(workspace, routes.get(0).getWorkspaceId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "任务航线归属不唯一或无工作空间权限");
+            }
+        } else {
+            List<com.dji.sample.df.manageDf.model.entity.WorkspaceEntity> available = exportWorkspaces.selectList(
+                    new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.dji.sample.df.manageDf.model.entity.WorkspaceEntity>().last("LIMIT 2"));
+            if (available.size() != 1 || !java.util.Objects.equals(workspace, available.get(0).getWorkspaceId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无EUA任务工作空间权限或归属不唯一");
+            }
+        }
+        // 只查询本次执行全部图片，不接收页面筛选或分页条件。
+        List<CqDockTaskPictureEntity> pictures = cqDockTaskPictureMapper.selectList(new LambdaQueryWrapper<CqDockTaskPictureEntity>()
+                .eq(CqDockTaskPictureEntity::getBusinessId, record.getBusinessId())
+                .eq(StringUtils.hasText(record.getEuaTaskId()), CqDockTaskPictureEntity::getEuaTaskId, record.getEuaTaskId())
+                .orderByAsc(CqDockTaskPictureEntity::getId));
+        if (pictures.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "本次任务暂无图片，无法导出");
+        pictures = new ArrayList<>(pictures);
+        pictures.sort(java.util.Comparator.comparing(CqDockTaskPictureEntity::getId));
+        Path zip = null;
+        Long pictureId = null;
+        try {
+            zip = Files.createTempFile("eua-pictures-", ".zip");
+            java.util.Set<String> used = new java.util.HashSet<>();
+            Map<String, Integer> counts = new LinkedHashMap<>();
+            String folder = "task_" + record.getId() + "/";
+            log.info("EUA开始导出任务全部原图：recordId={}，图片数={}", record.getId(), pictures.size());
+            try (java.util.zip.ZipOutputStream out = new java.util.zip.ZipOutputStream(Files.newOutputStream(zip))) {
+                out.putNextEntry(new java.util.zip.ZipEntry(folder));
+                out.closeEntry();
+                for (CqDockTaskPictureEntity picture : pictures) {
+                    pictureId = picture.getId();
+                    if (!StringUtils.hasText(picture.getPointId())) throw new ResponseStatusException(HttpStatus.CONFLICT, "图片缺少点位ID");
+                    if (picture.getLocalPath() != null && picture.getLocalPath().matches("(?i)^https?://.*")) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT, "原图必须是受控本地文件");
+                    }
+                    Path original = taskPictureResource(picture, false).getFile().toPath();
+                    String originalName = original.getFileName().toString();
+                    int dot = originalName.lastIndexOf('.');
+                    String extension = dot >= 0 ? originalName.substring(dot) : "";
+                    if (!extension.isEmpty() && !extension.matches("\\.[A-Za-z0-9]+")) throw new ResponseStatusException(HttpStatus.CONFLICT, "原图扩展名无效");
+                    String point = picture.getPointId().replaceAll("[^\\p{L}\\p{N}_-]", "_");
+                    if (point.length() > 120) point = point.substring(0, 120);
+                    String name;
+                    int number = counts.getOrDefault(point.toLowerCase(java.util.Locale.ROOT), 0);
+                    // 与智能分析objectId的无人机后缀_2统一；额外序号仅用于同点位多图防重。
+                    do { name = point + "_2" + (++number == 1 ? "" : "_" + number) + extension; }
+                    while (!used.add(name.toLowerCase(java.util.Locale.ROOT)));
+                    counts.put(point.toLowerCase(java.util.Locale.ROOT), number);
+                    out.putNextEntry(new java.util.zip.ZipEntry(folder + name));
+                    Files.copy(original, out);
+                    out.closeEntry();
+                }
+            }
+            log.info("EUA任务原图ZIP生成完成：recordId={}，图片数={}", record.getId(), pictures.size());
+            return zip;
+        } catch (java.io.IOException | RuntimeException e) {
+            if (zip != null) {
+                try { Files.deleteIfExists(zip); }
+                catch (java.io.IOException cleanup) { log.warn("EUA导出失败后临时ZIP清理失败：recordId={}", record.getId(), cleanup); }
+            }
+            log.warn("EUA任务原图导出失败，未发送ZIP：recordId={}，pictureId={}", record.getId(), pictureId);
+            String reason = e instanceof ResponseStatusException ? ((ResponseStatusException) e).getReason() : "原图读取或ZIP生成失败";
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "导出失败，图片记录ID=" + pictureId + "：" + reason + "，未导出任何图片", e);
         }
     }
 
