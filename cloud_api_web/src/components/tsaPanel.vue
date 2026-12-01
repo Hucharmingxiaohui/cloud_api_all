@@ -51,7 +51,7 @@
                     <span  style="overflow: hidden;width: 75px;" :style="dockInfo[dock.gateway.sn] && dockInfo[dock.gateway.sn].basic_osd?.mode_code !== EDockModeCode.Disconnected ? 'color: #00ee8b' :  'color: red;'">
                       {{ dockModeCodeZh(dockInfo[dock.gateway.sn]?.basic_osd?.mode_code) }}</span>
                     <a-button
-                      v-if="isDockWorking(dock.gateway.sn)"
+                      v-if="isDockWorking(dock.gateway.sn) && tasksByDock[dock.gateway.sn]?.frog_jump_mode"
                       size="small"
                       type="primary"
                       danger
@@ -119,7 +119,7 @@
                 <div style="height: 40px; width: 100%;display:flex;align-items: center;justify-content: center;">
                     <el-button style="width: 100px; height: 30px; border: 1px solid rgba(0, 64, 147, 1);  background-color: rgba(0, 52, 152, 0.16);" @click="toTask()">查看任务</el-button>
                     <el-button  style="width: 100px; height: 30px;border: 1px solid rgba(0, 64, 147, 1);  background-color: rgba(0, 52, 152, 0.16);"  @click="showWayline(dock.gateway.sn)">查看航线</el-button>
-                    <el-button  style="width: 100px; height: 30px;border: 1px solid rgba(0, 64, 147, 1);  background-color: rgba(0, 52, 152, 0.16); color: #ff7875;"  @click="stopCurrentTask(dock.gateway.sn)">停止任务</el-button>
+                    <el-button v-if="tasksByDock[dock.gateway.sn].frog_jump_mode" style="width: 100px; height: 30px;border: 1px solid rgba(0, 64, 147, 1);  background-color: rgba(0, 52, 152, 0.16); color: #ff7875;"  @click="stopCurrentTask(dock.gateway.sn)">停止任务</el-button>
                 </div>
             </div>
         </div>
