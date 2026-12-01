@@ -13,47 +13,8 @@
               mode="horizontal"
               @select="handleSelect"
             >
-              <template v-for="(item, index) in menuOptions" :key="item.name">
-                <!-- 一级菜单（无子菜单） -->
-                <el-menu-item :index="String(index + 1)" v-if="!item.children || item.children.length === 0">
-                  <router-link :to="item.path">
-                    {{ item.label }}
-                  </router-link>
-                </el-menu-item>
-                <!-- 二级菜单（有子菜单） -->
-                <el-sub-menu
-                  v-else
-                  :index="String(index + 1)"
-                  popper-class="child-menu-title"
-                >
-                  <template #title>
-                    {{ item.label }}
-                  </template>
-                  <template v-for="(child, childIndex) in item.children" :key="child.name">
-                    <!-- 二级菜单项（无三级子菜单） -->
-                    <el-menu-item :index="`${index + 1}-${childIndex + 1}`" v-if="!child.children || child.children.length === 0" >
-                      <router-link :to="child.path">
-                        {{ child.label }}
-                      </router-link>
-                    </el-menu-item>
-                    <!-- 三级菜单（有子菜单） -->
-                    <el-sub-menu v-else :index="`${index + 1}-${childIndex + 1}`" popper-class="child-menu-title">
-                      <template #title>
-                        {{ child.label }}
-                      </template>
-                      <el-menu-item
-                        v-for="(grandChild, grandChildIndex) in child.children"
-                        :key="grandChild.name"
-                        :index="`${index + 1}-${childIndex + 1}-${grandChildIndex + 1}`"
-                      >
-                        <router-link :to="grandChild.path">
-                          {{ grandChild.label }}
-                        </router-link>
-                      </el-menu-item>
-                    </el-sub-menu>
-                  </template>
-                </el-sub-menu>
-              </template>
+              <MenuBranch v-for="(item, index) in menuOptions" :key="item.name" :item="item" :index="String(index + 1)" />
+              <span v-if="menuTree.length === 0" role="status" style="color: #e0e2e6;">无可用菜单，请检查菜单配置</span>
             </el-menu>
              </div>
           </a-col>
@@ -71,44 +32,7 @@
               :default-active="activeIndex"
               @select="handleSelect"
             >
-              <template v-for="(item, index) in menuRightOptions" :key="item.name">
-                <el-menu-item :index="String(index + 1)" v-if="!item.children || item.children.length===0">
-                  <router-link :to="item.path">
-                    {{ item.label }}
-                  </router-link>
-                </el-menu-item>
-                <el-sub-menu
-                  v-else
-                  :index="String(index + 1)"
-                  popper-class="child-menu-title"
-                >
-                  <template #title>
-                    {{ item.label }}
-                  </template>
-                  <template v-for="(child, childIndex) in item.children" :key="child.name">
-                    <el-menu-item :index="`${index + 1}-${childIndex + 1}`" v-if="!child.children || child.children.length===0">
-                      <router-link :to="child.path">
-                        {{ child.label }}
-                      </router-link>
-                    </el-menu-item>
-                    <el-sub-menu v-else :index="`${index + 1}-${childIndex + 1}`">
-                      <template #title>
-                        {{ child.label }}
-                      </template>
-
-                      <el-menu-item
-                        v-for="(grandChild, grandChildIndex) in child.children"
-                        :key="grandChild.name"
-                        :index="`${index + 1}-${childIndex + 1}-${grandChildIndex + 1}`"
-                      >
-                        <router-link :to="grandChild.path">
-                          {{ grandChild.label }}
-                        </router-link>
-                      </el-menu-item>
-                    </el-sub-menu>
-                  </template>
-                </el-sub-menu>
-              </template>
+              <MenuBranch v-for="(item, index) in menuRightOptions" :key="item.name" :item="item" :index="String(index + 1)" />
             </el-menu>
               </div>
 
@@ -155,6 +79,8 @@ import { routes } from '/@/router'
 import { Avatar, UserFilled } from '@element-plus/icons-vue'
 import { CURRENT_CONFIG } from '/@/api/http/config'
 import { useRouter, useRoute } from 'vue-router'
+import MenuBranch from './MenuBranch.vue'
+import { getMenuTree, findMenuIndexByPath } from '/@/utils/menu'
 const activeIndex = ref('2')
 const router = useRouter()
 const route = useRoute()
@@ -175,18 +101,6 @@ interface IOptions {
   icon: string
 }
 
-// 定义菜单类型（与路由meta对齐）
-interface MenuItem {
-  index: string
-  label: string
-  path: string,
-  name: string,
-  children?: MenuItem[]
-  position?: 'left' | 'right'
-  cache?: boolean
-  newWindow?: boolean
-}
-
 // 菜单自动隐藏
 const viewportWidth = ref<number>(window.innerWidth)
 
@@ -202,83 +116,10 @@ onBeforeUnmount(() => {
 })
 // ---------------------------------------- 自动获取路由-----------------------------------------------------------------
 // 1. 从路由中收集所有需要显示的菜单（showInMenu: true）
-const menuTree = ref<MenuItem[]>([])
-function getShowInMenuRoutes (routes) {
-  const result = []
-
-  function traverseRoutes (routeList, parentPath = '') {
-    if (!Array.isArray(routeList)) return
-
-    for (const route of routeList) {
-      // Skip the complete subtree so hidden solar menus cannot surface as root entries.
-      if (CURRENT_CONFIG.constructionOnly === true && route.meta?.hideInConstructionMode) continue
-      // 构建完整路径
-      const fullPath = route.path
-
-      // 检查当前路由是否显示在菜单中
-      if (route.meta && route.meta.showInMenu === true) {
-        // 创建路由副本，保留children用于菜单树结构
-        const routeCopy = {
-          ...route.meta,
-          path: route.path,
-          name: route.name,
-          label: route.meta.label || '',
-          children: [] // 初始化children数组
-        }
-
-        // 递归处理子路由，构建子菜单（支持三级菜单）
-        if (route.children && route.children.length > 0) {
-          route.children.forEach(child => {
-            if (child.meta?.showInMenu === true && !(CURRENT_CONFIG.constructionOnly === true && child.meta.hideInConstructionMode)) {
-              const childFullPath = child.path
-              const childCopy = {
-                ...child.meta,
-                path: childFullPath,
-                name: child.name,
-                label: child.meta.label || '',
-                children: []
-              }
-
-              // 处理三级菜单
-              if (child.children && child.children.length > 0) {
-                child.children.forEach(grandChild => {
-                  if (grandChild.meta?.showInMenu === true && !(CURRENT_CONFIG.constructionOnly === true && grandChild.meta.hideInConstructionMode)) {
-                    childCopy.children.push({
-                      ...grandChild.meta,
-                      path: grandChild.path,
-                      name: grandChild.name,
-                      label: grandChild.meta.label || ''
-                    })
-                  }
-                })
-              }
-
-              routeCopy.children.push(childCopy)
-            }
-          })
-        }
-
-        result.push(routeCopy)
-      } else {
-        // 如果当前路由不显示，但可能有需要显示的子路由，继续递归
-        if (route.children && route.children.length > 0) {
-          traverseRoutes(route.children, fullPath.endsWith('/') ? fullPath : `${fullPath}/`)
-        }
-      }
-    }
-  }
-
-  traverseRoutes(routes)
-
-  return result
-}
-
-const menuData = getShowInMenuRoutes(routes)
-menuTree.value = menuData
+const menuTree = computed(() => getMenuTree(routes, CURRENT_CONFIG))
 
 // 2. 拆分左右菜单（按position字段）
 const menuOptions = computed(() => {
-  console.log('menuOptions=', menuTree.value.filter(menu => menu.position === 'left'))
   return menuTree.value.filter(menu => menu.position === 'left')
 })
 const menuRightOptions = computed(() => {
@@ -295,44 +136,6 @@ function handleSelect (index) {
 }
 
 // 根据路径查找菜单索引（返回 Element Plus 格式的索引，如 '1', '1-1', '1-1-1'）
-function findMenuIndexByPath (items, targetPath) {
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i]
-    const currentIndex = String(i + 1)
-
-    // 检查当前项是否匹配
-    if (item.path === targetPath) {
-      return currentIndex
-    }
-
-    // 递归检查子项
-    if (item.children && item.children.length > 0) {
-      for (let j = 0; j < item.children.length; j++) {
-        const child = item.children[j]
-        const childIndex = `${currentIndex}-${j + 1}`
-
-        // 检查二级菜单是否匹配
-        if (child.path === targetPath) {
-          return childIndex
-        }
-
-        // 检查三级菜单
-        if (child.children && child.children.length > 0) {
-          for (let k = 0; k < child.children.length; k++) {
-            const grandChild = child.children[k]
-            const grandChildIndex = `${childIndex}-${k + 1}`
-
-            if (grandChild.path === targetPath) {
-              return grandChildIndex
-            }
-          }
-        }
-      }
-    }
-  }
-  return null
-}
-
 // 监听路由变化，自动更新激活菜单
 watch(() => route.path, (newPath) => {
   const menuPath = typeof route.meta.activeMenu === 'string' ? route.meta.activeMenu : newPath

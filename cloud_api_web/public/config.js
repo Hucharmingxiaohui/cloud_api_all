@@ -68,6 +68,43 @@ const CURRENT_CONFIG = {
   // true 同时显示飞行任务页“离线接收工地巡检结果”入口；false 或未配置时隐藏该入口
   // 仅控制展示，不删除历史数据；修改后刷新浏览器生效
   constructionOnly: false,
+    // 菜单开关（键为真实路由 name）：true 或 1 显示，false 或 0 隐藏。
+    // 父菜单关闭隐藏整分支；父菜单开启不强制开启已关闭的子菜单；子项全关则隐藏空父菜单。
+    // 未列出的新菜单默认显示；仍受 showInMenu 和 constructionOnly 约束，无效键/非法值忽略。
+    // 仅控制菜单展示和默认入口，不是访问权限，不拦截深链接；修改后刷新浏览器生效。
+    menuVisibility: {
+        // 左侧菜单
+        variableMgt: true, // 变量管理（父菜单）
+        constructionAreas: true, // 施工区域
+        fanMgt: true, // 风机管理
+        interestPointMgt: true, // 兴趣点管理
+        cloudRenderingMgt: true, // 云渲染管理（父菜单）
+        cloudRenderingOutdoor: true, // 室外渲染配置
+        cloudRenderingAlign: true, // 模型配准
+        solarMgt: true, // 光伏管理（父菜单）
+        solarPanelMgt: true, // 光伏巡视区域管理
+        solarAccessoryMgt: true, // 光伏附属设备管理
+        solarComponentMgt: true, // 光伏组件定位管理
+        points_management: true, // 点位管理
+        devices: true, // 设备管理
+        euaMonitoring: true, // EUA设备监控
+        livestream: true, // 视频直播
+        // 右侧菜单
+        'wayline-panel': true, // 航线管理
+        taskManage: true, // 任务管理（父菜单）
+        centerPatrol: true, // 上级巡视任务
+        constructionPlans: true, // 工地巡检计划
+        'fly-wayline-plan': true, // 点位航线计划
+        commonFlyPlan: true, // 普通航线计划
+        solarPlanMgt: true, // 光伏板计划
+        'fly-fan-plan': true, // 风机计划
+        interestPointPlan: true, // 兴趣点环绕计划
+        euaPlan: true, // EUA飞行计划
+        euaTaskRecord: true, // EUA飞行任务
+        task: true, // 飞行任务
+        systemManage: true, // 系统管理（父菜单）
+        firmwares: true, // 固件管理
+    },
   // 地图初始级别
   initMapLevel: 18,
   // 地图是否允许放缩

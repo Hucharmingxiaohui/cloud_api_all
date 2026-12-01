@@ -104,6 +104,11 @@ export const getEuaTaskPictureImage = async function (id: number | string, analy
   return result.data
 }
 
+export const downloadEuaTaskPictures = async function (params: { businessId: string; euaTaskId: string }): Promise<Blob> {
+  const result = await request.get(`${HTTP_PREFIX}/task-picture/export`, { params, responseType: 'blob', timeout: 0 })
+  return result.data
+}
+
 export interface EuaTaskReportStatus {
   status: 'NOT_GENERATED' | 'GENERATING' | 'COMPLETED' | 'FAILED'
   message?: string

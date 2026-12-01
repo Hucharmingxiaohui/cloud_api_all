@@ -27,6 +27,8 @@ export interface FlightAirspaceConfig {
 }
 
 export interface RuntimeConfig {
+  /** 菜单 route name 开关：true/1 显示，false/0 隐藏整分支；未列出默认显示，不作为访问权限 */
+  menuVisibility?: Record<string, boolean | 0 | 1>
   terrainElevation?: { enabled: boolean; url: string }
   flightAirspace?: FlightAirspaceConfig
   /** 工地巡检部署隐藏其他专业菜单；默认关闭，仅布尔 true 开启 */

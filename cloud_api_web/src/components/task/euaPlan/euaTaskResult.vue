@@ -11,6 +11,7 @@
         </dl>
       </div>
       <div class="header-actions">
+        <el-button :loading="picturesDownloading" @click="exportPictures">一键导出图片</el-button>
         <el-button type="primary" :loading="reportSubmitting" :disabled="reportSubmitting || reportStatus.status === 'GENERATING'" @click="generateReport">{{ reportStatus.status === 'GENERATING' ? '报告生成中' : '生成报告' }}</el-button>
         <el-button :loading="reportDownloading" @click="exportReport">导出报告</el-button>
         <el-button :icon="Refresh" type="primary" :loading="loading" @click="loadResults">刷新结果</el-button>
@@ -67,7 +68,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Refresh } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { downloadEuaTaskReport, generateEuaTaskReport, getEuaTaskReportStatus, getEuaTaskPictureImage, getEuaTaskPictureList } from '/@/api/cq-eua-plan'
+import { downloadEuaTaskPictures, downloadEuaTaskReport, generateEuaTaskReport, getEuaTaskReportStatus, getEuaTaskPictureImage, getEuaTaskPictureList } from '/@/api/cq-eua-plan'
 import type { EuaTaskReportStatus } from '/@/api/cq-eua-plan'
 
 const route = useRoute()
@@ -81,6 +82,7 @@ const reportStatus = ref<EuaTaskReportStatus>({ status: 'NOT_GENERATED' })
 const reportError = ref('')
 const reportSubmitting = ref(false)
 const reportDownloading = ref(false)
+const picturesDownloading = ref(false)
 const reportStatusText = computed(() => ({ NOT_GENERATED: '尚未生成报告', GENERATING: '报告正在生成，请稍后导出', COMPLETED: '报告已生成', FAILED: '报告生成失败，请重新生成' })[reportStatus.value.status])
 let reportVersion = 0
 let reportTimer: ReturnType<typeof setTimeout> | undefined
@@ -167,6 +169,41 @@ async function exportReport () {
     if (version === reportVersion) ElMessage.error(message)
   } finally {
     if (version === reportVersion) reportDownloading.value = false
+  }
+}
+async function exportPictures () {
+  if (picturesDownloading.value) return
+  const params = reportParams()
+  const version = reportVersion
+  picturesDownloading.value = true
+  try {
+    if (!params.businessId && !params.euaTaskId) throw new Error('缺少任务标识，请返回执行记录重新进入')
+    const blob = await downloadEuaTaskPictures(params)
+    if (version !== reportVersion) return
+    if (blob.type.includes('json')) {
+      const response = JSON.parse(await blob.text())
+      throw new Error(response.message || response.msg || '图片导出失败')
+    }
+    if (!blob.size || !blob.type.includes('zip')) throw new Error('图片导出响应无效')
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `${params.businessId || params.euaTaskId}_图片.zip`.replace(/[\\/:*?"<>|]/g, '_')
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 10000)
+  } catch (error: any) {
+    let message = error?.message || '图片导出失败，请稍后重试'
+    if (error?.response?.data instanceof Blob) {
+      try {
+        const response = JSON.parse(await error.response.data.text())
+        message = response.message || response.msg || message
+      } catch (_) { /* 非JSON错误沿用请求错误。 */ }
+    }
+    if (version === reportVersion) ElMessage.error(message)
+  } finally {
+    picturesDownloading.value = false
   }
 }
 const imageKinds = [{ key: 'originalPreview', label: '原图' }, { key: 'analysisPreview', label: '分析图' }]

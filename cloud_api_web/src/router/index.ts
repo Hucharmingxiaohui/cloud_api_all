@@ -4,6 +4,8 @@ import { ref } from 'vue'
 import { loadCloudRendererConfig } from '/@/components/cloudRenderer/cloudRendererConfig'
 import { message } from 'ant-design-vue'
 import { loadCesiumPage } from '/@/utils/cesium-loader'
+import { CURRENT_CONFIG } from '/@/api/http/config'
+import { hasMenuRestrictions, workspaceMenuLanding } from '/@/utils/menu'
 
 // 扩展路由元信息类型（移除index/parentIndex，保留核心配置）
 declare module 'vue-router' {
@@ -64,7 +66,6 @@ const routes: Array<RouteRecordRaw> = [
     path: '/' + ERouterName.WORKSPACE,
     name: ERouterName.WORKSPACE,
     component: () => import('/@/pages/page-web/projects/workspace.vue'),
-    redirect: '/' + ERouterName.NEW_WAYLINE,
     meta: { showInMenu: false, cache: false },
     children: [
       { path: '/construction', redirect: '/variableMgt/constructionAreas', meta: { showInMenu: false } },
@@ -674,6 +675,12 @@ const routes: Array<RouteRecordRaw> = [
 ]
 
 const isLoading = ref(false)
+const workspace = routes.find(route => route.name === ERouterName.WORKSPACE)!
+const workspaceLanding = workspaceMenuLanding(routes, CURRENT_CONFIG, '/' + ERouterName.NEW_WAYLINE)
+if (workspaceLanding) workspace.redirect = workspaceLanding
+if (hasMenuRestrictions(routes, CURRENT_CONFIG)) {
+  console.info('[菜单配置] 已启用菜单隐藏开关，工作区默认入口：', workspaceLanding || '无可用菜单；仅控制展示')
+}
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
   routes,
@@ -704,5 +711,5 @@ router.onError((error) => {
   console.error('Router navigation error:', error)
 })
 
-export { routes, isLoading }
+export { routes, isLoading, workspaceLanding }
 export default router

@@ -179,6 +179,28 @@ public class CqEuaPlanController {
         }
     }
 
+    @GetMapping("/task-picture/export")
+    public void exportTaskPictures(@RequestParam(required = false) String businessId,
+                                  @RequestParam(required = false) String euaTaskId,
+                                  javax.servlet.http.HttpServletRequest request,
+                                  javax.servlet.http.HttpServletResponse response) throws java.io.IOException {
+        com.dji.sample.common.model.CustomClaim claim = (com.dji.sample.common.model.CustomClaim)
+                request.getAttribute(com.dji.sample.component.AuthInterceptor.TOKEN_CLAIM);
+        java.nio.file.Path zip = cqEuaPlanService.exportTaskPictures(reportRequest(businessId, euaTaskId),
+                claim == null ? null : claim.getWorkspaceId());
+        try {
+            response.setContentType("application/zip");
+            response.setHeader("Content-Disposition", "attachment; filename=\"eua-task-pictures.zip\"");
+            response.setHeader("Cache-Control", "private, no-store");
+            response.setHeader("X-Content-Type-Options", "nosniff");
+            response.setContentLengthLong(java.nio.file.Files.size(zip));
+            java.nio.file.Files.copy(zip, response.getOutputStream());
+        } finally {
+            try { java.nio.file.Files.deleteIfExists(zip); }
+            catch (java.io.IOException e) { log.warn("EUA原图下载结束，临时ZIP清理失败", e); }
+        }
+    }
+
     @GetMapping("/task-picture/image")
     public ResponseEntity<org.springframework.core.io.Resource> taskPictureImage(@RequestParam Long id,
                                                     @RequestParam(defaultValue = "false") boolean analysis) throws java.io.IOException {
