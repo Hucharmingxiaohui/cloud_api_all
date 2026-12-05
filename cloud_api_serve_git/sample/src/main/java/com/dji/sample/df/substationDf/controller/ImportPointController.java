@@ -6,6 +6,8 @@ import com.df.server.utils.PointDataTypeUtils;
 import com.df.server.utils.ExcelUtil;
 import com.dji.sample.df.substationDf.model.entity.UniPointImportExcel2;
 import com.dji.sample.df.substationDf.service.ImportPointService;
+import com.dji.sample.df.substationDf.dao.UniPointMapper2;
+import com.dji.sample.center.entity.UniPoint;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -33,6 +35,12 @@ import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import java.util.stream.Collectors;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 
 @RestController
 @RequestMapping("/api/point")
@@ -45,6 +53,9 @@ public class ImportPointController {
 
     @Autowired
     ImportPointService importPointService;
+
+    @Autowired
+    UniPointMapper2 uniPointMapper2;
 
     @Autowired
     private com.dji.sample.df.cqDockDf.service.CqEuaRoutePointService cqEuaRoutePointService;
@@ -227,6 +238,68 @@ public class ImportPointController {
         }
     }
 
+    /** EUA专用点位导出：按航线分组，每航线一个仅可见光xlsx，整体返回zip。 */
+    @GetMapping("/exportEuaData")
+    public ResponseEntity<Resource> exportEuaData(@RequestParam(required = false) String subCode) throws Exception {
+        List<UniPoint> points = uniPointMapper2.selectList(new LambdaQueryWrapper<UniPoint>()
+                .eq(org.springframework.util.StringUtils.hasText(subCode), UniPoint::getSubCode, subCode));
+        Map<String, List<UniPoint>> grouped = new LinkedHashMap<>();
+        for (UniPoint point : points) {
+            if (!org.springframework.util.StringUtils.hasText(point.getWaylineId())) {
+                log.warn("EUA点位导出跳过缺少航线ID的点位：pointCode={}", point.getPointCode());
+                continue;
+            }
+            grouped.computeIfAbsent(point.getWaylineId().trim(), k -> new ArrayList<>()).add(point);
+        }
+        log.info("EUA点位导出分组完成：站点={}，航线分组数={}", subCode, grouped.size());
+        ByteArrayOutputStream zipBytes = new ByteArrayOutputStream();
+        int fileCount = 0;
+        try (ZipOutputStream zip = new ZipOutputStream(zipBytes)) {
+            for (Map.Entry<String, List<UniPoint>> entry : grouped.entrySet()) {
+                List<UniPoint> visible = entry.getValue().stream()
+                        .filter(p -> Integer.valueOf(0).equals(p.getPicType())).collect(Collectors.toList());
+                if (visible.isEmpty()) {
+                    log.warn("EUA点位导出跳过无可见光点位的航线：waylineId={}", entry.getKey());
+                    continue;
+                }
+                byte[] xlsx = renderPointWorkbook(visible);
+                String safe = entry.getKey().replaceAll("[^\\p{L}\\p{N}._-]", "_");
+                zip.putNextEntry(new ZipEntry("EUA点位-" + safe + "-" + UUID.nameUUIDFromBytes(entry.getKey().getBytes(java.nio.charset.StandardCharsets.UTF_8)) + ".xlsx"));
+                zip.write(xlsx);
+                zip.closeEntry();
+                fileCount++;
+            }
+        }
+        if (fileCount == 0) throw new IllegalStateException("没有可导出的EUA可见光点位");
+        byte[] content = zipBytes.toByteArray();
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/zip"))
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=EUA%E7%82%B9%E4%BD%8D%E5%AF%BC%E5%87%BA.zip")
+                .contentLength(content.length).body(new org.springframework.core.io.ByteArrayResource(content));
+    }
+
+    private byte[] renderPointWorkbook(List<UniPoint> points) throws Exception {
+        File file = Paths.get(modelfilePath).toFile();
+        try (InputStream input = new FileInputStream(file); Workbook workbook = new XSSFWorkbook(input); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            Sheet sheet = workbook.getSheetAt(0); prepareTemplate(sheet);
+            normalizeEuaPointCodeHeader(sheet);
+            Row templateRow = sheet.getLastRowNum() >= 1 ? sheet.getRow(1) : null;
+            CellStyle[] styles = new CellStyle[sheet.getRow(0).getLastCellNum()];
+            for (int i = 0; i < styles.length; i++) {
+                Cell cell = templateRow == null ? null : templateRow.getCell(i);
+                styles[i] = cell == null ? null : cell.getCellStyle();
+            }
+            short rowHeight = templateRow == null ? -1 : templateRow.getHeight();
+            for (int rowIndex = sheet.getLastRowNum(); rowIndex >= 1; rowIndex--) if (sheet.getRow(rowIndex) != null) sheet.removeRow(sheet.getRow(rowIndex));
+            for (int i = 0; i < points.size(); i++) {
+                Row row = sheet.createRow(i + 1);
+                if (rowHeight > 0) row.setHeight(rowHeight);
+                writePointRow(row, points.get(i), styles);
+            }
+            sheet.setAutoFilter(new CellRangeAddress(0, Math.max(0, points.size()), 0, styles.length - 1));
+            workbook.write(output); return output.toByteArray();
+        }
+    }
+
     private void writePointRow(Row row, com.dji.sample.center.entity.UniPoint point, CellStyle[] styles) {
         Object[] values = {
                 "", point.getSubCode(), point.getSubName(), point.getAreaName(), point.getBayName(), point.getDeviceName(), point.getDeviceType(),
@@ -242,6 +315,19 @@ public class ImportPointController {
             if (i < styles.length && styles[i] != null) cell.setCellStyle(styles[i]);
             Object value = values[i];
             cell.setCellValue(value == null ? "" : String.valueOf(value));
+        }
+    }
+
+    /** EUA提供给平台的点表不保留模板中对点位编码的冗余说明。 */
+    private void normalizeEuaPointCodeHeader(Sheet sheet) {
+        Row header = sheet.getRow(0);
+        if (header == null) return;
+        for (Cell cell : header) {
+            String value = cell.getStringCellValue();
+            if (value != null && value.contains("点位编码") && value.contains("冗余")) {
+                cell.setCellValue("点位编码");
+                return;
+            }
         }
     }
 

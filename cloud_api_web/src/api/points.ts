@@ -63,6 +63,15 @@ export const exportPointDataFile = async function (data): Promise<any> {
   return result.data
 }
 
+// EUA点位按航线导出ZIP（不影响普通点位导出）
+export const exportEuaPointDataFile = async function (data): Promise<any> {
+  const result = await request.get('/api/point/exportEuaData', { params: { subCode: data.subCode }, responseType: 'blob' })
+  if (result.data.type?.includes('json') || result.data.type?.startsWith('text/')) {
+    throw new Error('EUA点位导出失败：没有可导出数据或服务返回错误')
+  }
+  return result.data
+}
+
 // 导入点位
 export const importPointList = async function (file: {}): Promise<IWorkspaceResponse<any>> {
   const url = '/api/point/import'

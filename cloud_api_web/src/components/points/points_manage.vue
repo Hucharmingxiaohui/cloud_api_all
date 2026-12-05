@@ -76,6 +76,7 @@
           >
             按模板导出
           </el-button>
+          <el-button class="new_btn" type="primary" :icon="Download" :loading="exportingEuaData" @click="exportEuaPointData">EUA点位导出</el-button>
 
         </el-form-item>
       </el-form>
@@ -309,7 +310,7 @@ import { reactive, ref, computed, onMounted, watch } from 'vue'
 import { Search, Refresh, Plus, Delete, Upload, Download } from '@element-plus/icons-vue'
 import { downloadFile } from '/@/utils/common'
 import { ElButton, ElCheckbox, ElDialog, ElForm, ElFormItem, ElMessageBox, ElInput, ElSelect, ElOption, ElUpload, ElMessage, ElRadioGroup, ElRadio } from 'element-plus'
-import { bindEuaRoute, getPointList, getPointTree, deletePointListapi, importPointList, exportPointTemplate, exportPointDataFile, updatePointApi } from '/@/api/points'
+import { bindEuaRoute, getPointList, getPointTree, deletePointListapi, importPointList, exportPointTemplate, exportPointDataFile, exportEuaPointDataFile, updatePointApi } from '/@/api/points'
 import { getWaylineDetail, getWaylineFiles } from '/@/api/wayline'
 import { ELocalStorageKey } from '/@/types'
 import { DEVICE_NAME } from '/@/types/device'
@@ -468,6 +469,7 @@ const waylineDetailVisible = ref(false)
 const waylineDetailLoading = ref('')
 const waylineDetail = ref<WaylineFile | null>(null)
 const exportingPointData = ref(false)
+const exportingEuaData = ref(false)
 const pointTreeRef = ref()
 const pointTreeData = ref([])
 const pointTreeProps = {
@@ -797,6 +799,16 @@ async function exportPointData () {
   } finally {
     exportingPointData.value = false
   }
+}
+
+async function exportEuaPointData () {
+  exportingEuaData.value = true
+  try {
+    const result = await exportEuaPointDataFile(queryForm)
+    if (!result) { ElMessage.error('EUA点位导出失败'); return }
+    downloadFile(new Blob([result], { type: 'application/zip' }), 'EUA点位导出.zip')
+    ElMessage.success('EUA点位导出成功')
+  } catch { ElMessage.error('EUA点位导出失败') } finally { exportingEuaData.value = false }
 }
 </script>
 

@@ -50,6 +50,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import com.google.common.util.concurrent.Striped;
 import java.util.concurrent.locks.Lock;
 
@@ -949,6 +950,9 @@ public class CqDockPictureReportService {
         if (StringUtils.hasText(pointId)) {
             entity.setPointId(pointId.trim());
         }
+        if (Objects.equals(pointType, POINT_TYPE_INFRARED)) {
+            entity.setPointId(resolveInfraredPointId(pointId));
+        }
         if (!StringUtils.hasText(pointName) || pointType == null) {
             UniPoint point = resolveUniPoint(entity);
             if (point == null) {
@@ -1008,6 +1012,56 @@ public class CqDockPictureReportService {
         if ("1".equals(value)) return POINT_TYPE_VISIBLE;
         if ("2".equals(value)) return POINT_TYPE_INFRARED;
         throw new IllegalArgumentException("未知EUA photoStorage: " + value);
+    }
+
+    private String resolveInfraredPointId(String visiblePointId) {
+        if (!StringUtils.hasText(visiblePointId)) throw new IllegalStateException("EUA红外图片缺少可见光点位ID，无法匹配红外点位");
+        List<UniPoint> sources = uniPointMapper2.selectList(new LambdaQueryWrapper<UniPoint>()
+                .eq(UniPoint::getPointCode, visiblePointId.trim()).eq(UniPoint::getPicType, POINT_TYPE_VISIBLE));
+        UniPoint visible = sources.size() == 1 ? sources.get(0) : null;
+        String waylineId = visible == null ? null : visible.getWaylineId();
+        if (visible == null || !StringUtils.hasText(waylineId)) {
+            log.warn("EUA红外点位匹配失败：可见光pointId={}，航线={}，未伪用可见光ID", visiblePointId, waylineId);
+            throw new IllegalStateException("EUA红外图片未匹配到同航线红外点位");
+        }
+        waylineId = waylineId.trim();
+        List<UniPoint> infrared = uniPointMapper2.selectList(new LambdaQueryWrapper<UniPoint>()
+                .eq(UniPoint::getWaylineId, waylineId).eq(UniPoint::getSubCode, visible.getSubCode())
+                .eq(UniPoint::getPicType, POINT_TYPE_INFRARED));
+        List<UniPoint> matches = infrared.stream().filter(p -> StringUtils.hasText(visible.getWaylinePointPos())
+                && visible.getWaylinePointPos().equals(p.getWaylinePointPos())).collect(Collectors.toList());
+        if (!StringUtils.hasText(visible.getWaylinePointPos()) && StringUtils.hasText(visible.getPointName())) {
+            matches = infrared.stream().filter(p -> visible.getPointName().equals(p.getPointName())
+                    && (!StringUtils.hasText(visible.getWaylinePointName())
+                    || visible.getWaylinePointName().equals(p.getWaylinePointName()))).collect(Collectors.toList());
+        }
+        if (matches.size() > 1) {
+            matches = matches.stream().filter(p -> samePointIdentity(visible, p)).collect(Collectors.toList());
+        }
+        if (matches.size() != 1 || !StringUtils.hasText(matches.get(0).getPointCode())) {
+            log.warn("EUA红外点位匹配失败：可见光pointId={}，航线={}，航点={}，候选数={}，拒绝错误关联",
+                    visiblePointId, waylineId, visible.getWaylinePointPos(), matches.size());
+            throw new IllegalStateException("EUA红外图片未唯一匹配到同航线红外点位");
+        }
+        String infraredPointId = matches.get(0).getPointCode().trim();
+        log.info("EUA红外点位匹配成功：原pointId={}，红外pointId={}，航线={}，航点={}", visiblePointId,
+                infraredPointId, waylineId, visible.getWaylinePointPos());
+        return infraredPointId;
+    }
+
+    private boolean samePointIdentity(UniPoint visible, UniPoint infrared) {
+        boolean compared = false;
+        String[] visibleValues = {visible.getPointName(), visible.getWaylinePointName(), visible.getBayId(),
+                visible.getDeviceId(), visible.getComponentId(), visible.getMaterialId(), visible.getSysCode()};
+        String[] infraredValues = {infrared.getPointName(), infrared.getWaylinePointName(), infrared.getBayId(),
+                infrared.getDeviceId(), infrared.getComponentId(), infrared.getMaterialId(), infrared.getSysCode()};
+        for (int i = 0; i < visibleValues.length; i++) {
+            if (StringUtils.hasText(visibleValues[i])) {
+                compared = true;
+                if (!visibleValues[i].equals(infraredValues[i])) return false;
+            }
+        }
+        return compared;
     }
 
     private CqDockTaskPictureEntity findPicture(String taskCode, String euaTaskId, String pictureName, String pictureId, String pictureUrl) {

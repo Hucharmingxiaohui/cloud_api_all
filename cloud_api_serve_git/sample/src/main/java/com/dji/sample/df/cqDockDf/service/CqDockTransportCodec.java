@@ -13,6 +13,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.security.Provider;
 import java.util.Base64;
+import java.util.function.Consumer;
 
 /** EUA transport only: the encrypted response contains the entire original business result. */
 @Component
@@ -46,8 +47,14 @@ public class CqDockTransportCodec {
     }
 
     public JSONObject request(Object body) {
+        return request(body, plain -> { });
+    }
+
+    public JSONObject request(Object body, Consumer<String> plaintext) {
+        String plain = body == null ? "{}" : JSON.toJSONString(body);
+        plaintext.accept(plain);
         JSONObject envelope = new JSONObject(); envelope.put("encrypt", true);
-        envelope.put("data", encrypt(body == null ? "{}" : JSON.toJSONString(body)));
+        envelope.put("data", encrypt(plain));
         return envelope;
     }
 
@@ -66,9 +73,23 @@ public class CqDockTransportCodec {
     }
 
     public JSONObject decodeResponse(String raw) {
-        JSONObject envelope = JSON.parseObject(raw);
-        if (envelope == null) throw new IllegalArgumentException("EUA响应为空");
+        return decodeResponse(raw, plain -> { });
+    }
+
+    public JSONObject decodeResponse(String raw, Consumer<String> plaintext) {
+        JSONObject envelope;
+        try {
+            envelope = JSON.parseObject(raw);
+        } catch (RuntimeException e) {
+            plaintext.accept(raw);
+            throw e;
+        }
+        if (envelope == null) {
+            plaintext.accept(raw);
+            throw new IllegalArgumentException("EUA响应为空");
+        }
         if (!Boolean.TRUE.equals(envelope.get("encrypt"))) {
+            plaintext.accept(raw);
             // Authentication can fail before the remote transport handler runs. Never accept plaintext success.
             Integer code = envelope.getInteger("code");
             if (code != null && code != 200 && !Boolean.TRUE.equals(envelope.get("success"))) {
@@ -77,7 +98,9 @@ public class CqDockTransportCodec {
             throw new IllegalArgumentException("EUA响应未加密");
         }
         requireEnvelope(envelope, true);
-        JSONObject original = JSON.parseObject(decrypt(envelope.getString("data")));
+        String plain = decrypt(envelope.getString("data"));
+        plaintext.accept(plain);
+        JSONObject original = JSON.parseObject(plain);
         if (original == null || !(original.get("code") instanceof Number)
                 || !(original.get("success") instanceof Boolean)) {
             throw new IllegalArgumentException("EUA业务响应格式错误");

@@ -87,7 +87,7 @@ public class CqEuaPlanService {
     }
 
     static String platformTaskCode(Long planId, Date now) {
-        return "EUA_PLAN_" + planId + "_" + beijingTime(now, "yyyyMMddHHmmssSSS") + "_" + java.util.UUID.randomUUID();
+        return java.util.UUID.randomUUID().toString().replace("-", "");
     }
 
     public List<com.dji.sample.df.cqDockDf.model.dto.CqEuaPointOption> pointOptions() {
@@ -303,12 +303,15 @@ public class CqEuaPlanService {
     public IPage<CqDockTaskRecordEntity> taskRecordPage(CqEuaTaskRecordPageRequest request) {
         int page = request.getPage() == null || request.getPage() <= 0 ? 1 : request.getPage();
         int pageSize = request.getPageSize() == null || request.getPageSize() <= 0 ? 10 : request.getPageSize();
-        String businessPrefix = request.getPlanId() == null ? null : "EUA_PLAN_" + request.getPlanId() + "_";
+        String legacyPattern = "^EUA_PLAN_" + (request.getPlanId() == null ? "[0-9]+" : request.getPlanId()) + "_[A-Za-z0-9_-]+$";
         LambdaQueryWrapper<CqDockTaskRecordEntity> wrapper = new LambdaQueryWrapper<CqDockTaskRecordEntity>()
-                .and(w -> w.likeRight(CqDockTaskRecordEntity::getBusinessId, "EUA_PLAN_")
-                        .or().isNotNull(CqDockTaskRecordEntity::getPlanId))
-                .and(request.getPlanId() != null, w -> w.eq(CqDockTaskRecordEntity::getPlanId, request.getPlanId())
-                        .or().likeRight(CqDockTaskRecordEntity::getBusinessId, businessPrefix))
+                .and(w -> w.and(linked -> linked.isNotNull(CqDockTaskRecordEntity::getPlanId)
+                                .in(CqDockTaskRecordEntity::getTaskSource, "PLATFORM", "PATROL")
+                                .eq(request.getPlanId() != null, CqDockTaskRecordEntity::getPlanId, request.getPlanId()))
+                        .or(legacy -> legacy.isNull(CqDockTaskRecordEntity::getPlanId)
+                                .eq(CqDockTaskRecordEntity::getTaskSource, "PLATFORM")
+                                .eq(CqDockTaskRecordEntity::getReportToPatrol, 0)
+                                .apply("business_id REGEXP {0}", legacyPattern)))
                 .like(StringUtils.hasText(request.getTaskName()), CqDockTaskRecordEntity::getTaskName, request.getTaskName())
                 .like(StringUtils.hasText(request.getEuaTaskId()), CqDockTaskRecordEntity::getEuaTaskId, request.getEuaTaskId())
                 .orderByDesc(CqDockTaskRecordEntity::getCreateTime)

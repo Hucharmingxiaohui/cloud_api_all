@@ -94,7 +94,8 @@ public class CqEuaTaskDeleteService {
         if (!"PLATFORM".equals(row.getTaskSource()) || !Objects.equals(row.getReportToPatrol(), 0)) {
             throw new IllegalArgumentException("仅允许删除平台创建的EUA执行记录，巡视任务禁止删除");
         }
-        if (row.getBusinessId() == null || !row.getBusinessId().matches("EUA_PLAN_[0-9]+_[A-Za-z0-9_-]+")) {
+        if (!safeTaskDirectory(row.getBusinessId())
+                || (row.getBusinessId().matches("[0-9a-fA-F]{32}") && row.getPlanId() == null)) {
             throw new IllegalArgumentException("平台任务编码无效，禁止清理");
         }
         if (records.selectCount(new LambdaQueryWrapper<CqDockTaskRecordEntity>()
@@ -135,13 +136,14 @@ public class CqEuaTaskDeleteService {
             if (!"PLATFORM".equals(plan.getPlanSource())) throw new IllegalStateException("任务关联非平台计划，已回滚删除");
             List<CqDockTaskRecordEntity> remaining = records.selectList(new LambdaQueryWrapper<CqDockTaskRecordEntity>()
                     .eq(CqDockTaskRecordEntity::getTaskSource, "PLATFORM")
+                    .eq(CqDockTaskRecordEntity::getReportToPatrol, 0)
                     .and(w -> w.eq(CqDockTaskRecordEntity::getPlanId, plan.getId()).or()
                             .isNull(CqDockTaskRecordEntity::getPlanId))
                     .orderByDesc(CqDockTaskRecordEntity::getCreateTime).orderByDesc(CqDockTaskRecordEntity::getId));
             // SQL LIKE中的下划线是通配符，历史无planId记录须按完整编码前缀匹配。
             CqDockTaskRecordEntity previous = remaining.stream().filter(record -> Objects.equals(record.getPlanId(), plan.getId())
                     || (record.getPlanId() == null && record.getBusinessId() != null
-                    && record.getBusinessId().startsWith("EUA_PLAN_" + plan.getId() + "_"))).findFirst().orElse(null);
+                    && record.getBusinessId().matches("EUA_PLAN_" + plan.getId() + "_[A-Za-z0-9_-]+"))).findFirst().orElse(null);
             int updated = plans.update(null, new LambdaUpdateWrapper<CqEuaPlanEntity>()
                     .eq(CqEuaPlanEntity::getId, plan.getId()).eq(CqEuaPlanEntity::getLastTaskCode, removed.getBusinessId())
                     .set(CqEuaPlanEntity::getLastTaskCode, previous == null ? null : previous.getBusinessId())
@@ -154,8 +156,13 @@ public class CqEuaTaskDeleteService {
         }
     }
 
+    private static boolean safeTaskDirectory(String business) {
+        return business != null && (business.matches("EUA_PLAN_[0-9]+_[A-Za-z0-9_-]+")
+                || business.matches("[0-9a-fA-F]{32}"));
+    }
+
     static List<Path> taskFiles(String configuredRoot, String business, String... protectedRoots) {
-        if (!StringUtils.hasText(configuredRoot) || !business.matches("EUA_PLAN_[0-9]+_[A-Za-z0-9_-]+")) {
+        if (!StringUtils.hasText(configuredRoot) || !safeTaskDirectory(business)) {
             throw new IllegalArgumentException("任务图片目录配置或任务编码无效");
         }
         try {
