@@ -32,7 +32,7 @@ import static com.dji.sample.component.AuthInterceptor.TOKEN_CLAIM;
 @RequestMapping("/api/cqDock")
 public class CqDockReadController {
     private static final Set<String> QUERY_NAMES = Set.of("current", "size", "unitCode", "dockSn", "droneSn",
-            "keyword", "startTime", "endTime", "level", "gatewayType", "module");
+            "keyword", "startTime", "endTime", "level", "gatewayType", "module", "deviceType");
     private static final DateTimeFormatter QUERY_TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss")
             .withResolverStyle(ResolverStyle.STRICT);
 
@@ -61,6 +61,17 @@ public class CqDockReadController {
         return service.monitoringPage(query);
     }
 
+    @GetMapping("/devices/page")
+    public CqDockReadPage<CqDockMonitoringView> devicesPage(
+            HttpServletRequest request, @RequestParam Map<String, String> params) {
+        requireAuthenticated(request);
+        CqDockReadQuery query = parse(params, true);
+        if (!"drone".equals(query.getDeviceType()) && !"dock".equals(query.getDeviceType())) {
+            throw new IllegalArgumentException("deviceType must be drone or dock");
+        }
+        return service.devicesPage(query);
+    }
+
     @GetMapping("/hms/page")
     public CqDockReadPage<CqDockHmsView> hmsPage(
             HttpServletRequest request, @RequestParam Map<String, String> params) {
@@ -81,7 +92,12 @@ public class CqDockReadController {
     }
 
     private static CqDockReadQuery parse(Map<String, String> params) {
-        if (params.keySet().stream().anyMatch(name -> !QUERY_NAMES.contains(name))) {
+        return parse(params, false);
+    }
+
+    private static CqDockReadQuery parse(Map<String, String> params, boolean allowDeviceType) {
+        if (params.keySet().stream().anyMatch(name -> !QUERY_NAMES.contains(name)
+                || (!allowDeviceType && "deviceType".equals(name)))) {
             throw new IllegalArgumentException("Unknown query parameter");
         }
         CqDockReadQuery query = new CqDockReadQuery();
@@ -96,6 +112,7 @@ public class CqDockReadController {
         if (params.containsKey("module")) query.setModule(integer(params.get("module"), "module"));
         if (params.containsKey("startTime")) query.setStartTime(dateTime(params.get("startTime"), "startTime"));
         if (params.containsKey("endTime")) query.setEndTime(dateTime(params.get("endTime"), "endTime"));
+        if (allowDeviceType) query.setDeviceType(params.get("deviceType"));
         return query;
     }
 

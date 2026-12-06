@@ -12,6 +12,7 @@ export interface EuaReadQuery {
   level?: number
   gatewayType?: string
   module?: number
+  deviceType?: 'drone' | 'dock'
 }
 
 export interface EuaMonitoringRow {
@@ -81,4 +82,8 @@ export async function getEuaMonitoringPage (params: EuaReadQuery): Promise<EuaRe
 
 export async function getEuaHmsPage (params: EuaReadQuery): Promise<EuaReadPage<EuaHmsRow>> {
   return (await request.get('/api/cqDock/hms/page', { params, timeout: 15000 })).data
+}
+
+export async function getEuaDevicesPage (params: EuaReadQuery): Promise<EuaReadPage<EuaMonitoringRow>> {
+  return (await request.get('/api/cqDock/devices/page', { params, timeout: 15000 })).data
 }

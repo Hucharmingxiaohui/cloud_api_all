@@ -19,4 +19,5 @@ public class CqDockReadQuery {
     private Integer module;
     private LocalDateTime startTime;
     private LocalDateTime endTime;
+    private String deviceType;
 }

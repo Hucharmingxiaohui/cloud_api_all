@@ -50,6 +50,25 @@ public class CqDockReadService {
                 page.getTotal(), query.getCurrent(), query.getSize());
     }
 
+    public CqDockReadPage<CqDockMonitoringView> devicesPage(CqDockReadQuery query) {
+        validate(query);
+        if (!"drone".equals(query.getDeviceType()) && !"dock".equals(query.getDeviceType())) {
+            throw new IllegalArgumentException("deviceType must be drone or dock");
+        }
+        if (query.getLevel() != null || query.getModule() != null || query.getGatewayType() != null) {
+            throw new IllegalArgumentException("Alarm filters apply only to HMS");
+        }
+        String deviceColumn = "drone".equals(query.getDeviceType()) ? "drone_sn" : "dock_sn";
+        QueryWrapper<CqDockUavMonitoringEntity> wrapper = new QueryWrapper<>();
+        common(wrapper, query, "drone_sn", "update_time");
+        wrapper.isNotNull(deviceColumn).ne(deviceColumn, "");
+        if (StringUtils.hasText(query.getKeyword())) addMonitoringKeyword(wrapper, query.getKeyword());
+        Page<CqDockUavMonitoringEntity> page = monitoringMapper.selectDevices(
+                new Page<>(query.getCurrent(), query.getSize()), wrapper, query.getDeviceType());
+        return new CqDockReadPage<>(page.getRecords().stream().map(CqDockMonitoringView::from).collect(Collectors.toList()),
+                page.getTotal(), query.getCurrent(), query.getSize());
+    }
+
     public CqDockReadPage<CqDockHmsView> hmsPage(CqDockReadQuery query) {
         validate(query);
         QueryWrapper<CqDockHmsEntity> wrapper = new QueryWrapper<>();
@@ -81,6 +100,13 @@ public class CqDockReadService {
 
     private static String literalLike(String text) {
         return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+    }
+
+    private static void addMonitoringKeyword(QueryWrapper<CqDockUavMonitoringEntity> wrapper, String text) {
+        String keyword = literalLike(text);
+        wrapper.and(w -> w.apply("unit_code LIKE {0}", keyword).or().apply("dock_sn LIKE {0}", keyword)
+                .or().apply("drone_sn LIKE {0}", keyword).or().apply("topic_dock_sn LIKE {0}", keyword)
+                .or().apply("task_id LIKE {0}", keyword));
     }
 
     private static void validate(CqDockReadQuery query) {

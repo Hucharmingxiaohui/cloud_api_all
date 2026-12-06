@@ -1,6 +1,8 @@
 import type { EuaReadQuery, EuaReadPage, EuaMonitoringRow, EuaHmsRow } from '/@/api/eua-monitoring'
 
 export type TabKey = 'drone' | 'dock' | 'hms'
+export type DeviceType = 'drone' | 'dock'
+export interface DeviceIdentity { type: DeviceType; sn: string }
 export type EuaRow = Partial<EuaMonitoringRow & EuaHmsRow>
 export interface Filters {
   unitCode: string; dockSn: string; droneSn: string; keyword: string
@@ -40,6 +42,19 @@ export function buildQuery (filters: Filters, current: number, size: number, tab
     if (filters.module !== undefined && filters.module !== null) query.module = filters.module
   }
   return query
+}
+
+export function buildDeviceQuery (filters: Filters, current: number, size: number, type: DeviceType): EuaReadQuery {
+  return { ...buildQuery(filters, current, size, type), deviceType: type }
+}
+
+export function buildDeviceAlarmQuery (filters: Filters, current: number, size: number, identity: DeviceIdentity): EuaReadQuery {
+  if (!identity.sn?.trim()) throw new Error('设备 SN 不能为空')
+  return buildQuery({
+    ...filters,
+    [identity.type === 'dock' ? 'dockSn' : 'droneSn']: identity.sn,
+    gatewayType: identity.type === 'dock' ? '1' : '2'
+  }, current, size, 'hms')
 }
 
 export function formatValue (value: unknown, unit = ''): string {
@@ -85,6 +100,8 @@ export async function loadTab (state: TabState, fetchPage: () => Promise<EuaRead
   const generation = ++state.generation
   state.loading = true
   state.error = ''
+  state.records = []
+  state.total = 0
   try {
     const response = await fetchPage()
     if (generation !== state.generation) return
@@ -141,4 +158,17 @@ export function detailFields (tab: TabKey): Field[] {
       : [{ key: 'task_id', label: '任务 ID' }, { key: 'flighttask_step_code', label: '任务步骤', kind: 'code' },
           { key: 'drone_message_id', label: '无人机消息 ID' }, { key: 'dock_message_id', label: '机巢消息 ID' }, { key: 'create_time', label: '入库时间', kind: 'time' }]) as Field[],
     { key: 'update_time', label: '记录更新时间', kind: 'time' }]
+}
+
+export function metricFields (type: DeviceType): Field[] {
+  return (type === 'drone' ? drone : dock).filter(field => field.unit && field.unit !== '°').slice(0, 4)
+}
+
+export function detailGroups (tab: TabKey): { title: string; fields: Field[] }[] {
+  const fields = detailFields(tab)
+  return [
+    { title: '设备身份', fields: fields.slice(0, 3) },
+    { title: tab === 'hms' ? '告警信息' : '状态与遥测', fields: fields.slice(3, fields.findIndex(field => field.key === 'id')) },
+    { title: '来源与记录元数据', fields: fields.slice(fields.findIndex(field => field.key === 'id')) }
+  ]
 }
