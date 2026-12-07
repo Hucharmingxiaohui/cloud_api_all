@@ -8,6 +8,7 @@ import {
 import {
   IClientPublishOptions,
   IPublishPacket,
+  UranusMqtt,
 } from '/@/mqtt'
 import { useMyStore } from '/@/store'
 import {
@@ -22,6 +23,7 @@ export interface DeviceTopicInfo{
 }
 
 export interface DrcMqttPublisher {
+  mqttState: Readonly<{ value: UranusMqtt | null }>
   publishMqtt: (topic: string, body: object, opts?: IClientPublishOptions) => void
 }
 
@@ -115,16 +117,16 @@ export function useMqtt (deviceTopicInfo: DeviceTopicInfo) {
     clearInterval(state.heartState.get(sn)?.pingInterval)
     const body = {
       method: DRC_METHOD.HEART_BEAT,
+      seq: heartBeatSeq.value,
       data: {
-        ts: new Date().getTime(),
-        seq: heartBeatSeq.value,
+        timestamp: Date.now(),
       },
     }
     const pingInterval = setInterval(() => {
-      if (!mqttState.value) return
+      if (!mqttState.value || !deviceTopicInfo.pubTopic) return
       heartBeatSeq.value += 1
-      body.data.ts = new Date().getTime()
-      body.data.seq = heartBeatSeq.value
+      body.data.timestamp = Date.now()
+      body.seq = heartBeatSeq.value
       publishMqtt(deviceTopicInfo.pubTopic, body, { qos: 0 })
     }, 1000)
     state.heartState.set(sn, {

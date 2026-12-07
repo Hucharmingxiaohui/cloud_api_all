@@ -30,6 +30,8 @@ public enum PayloadControlMethodEnum {
 
     CAMERA_LOOK_AT(ControlMethodEnum.CAMERA_LOOK_AT, CameraLookAtRequest.class),
 
+    CAMERA_SCREEN_DRAG(ControlMethodEnum.CAMERA_SCREEN_DRAG, CameraScreenDragRequest.class),
+
     CAMERA_SCREEN_SPLIT(ControlMethodEnum.CAMERA_SCREEN_SPLIT, CameraScreenSplitRequest.class),
 
     PHOTO_STORAGE_SET(ControlMethodEnum.PHOTO_STORAGE_SET, PhotoStorageSetRequest.class),

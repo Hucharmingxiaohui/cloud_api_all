@@ -1,7 +1,11 @@
 <template>
 
   <div style="position: relative; width: 100%; height: 100%;">
-    <video id="videoElement" autoplay controls :style="{ width: '100%', height: '100%' }"></video>
+    <video ref="videoRef" autoplay muted playsinline controls :style="{ width: '100%', height: '100%' }" @playing="onPlaying"></video>
+    <div v-if="!isPlay" class="live-error">
+      <span>{{ !droneReady ? '等待无人机开机并上报状态' : liveError || '正在等待无人机视频' }}</span>
+      <button v-if="droneReady && liveError" type="button" @click="getcameraInfo">重试</button>
+    </div>
     <div style="position: absolute; left: 10px; top: 10px;">
       <el-select v-model="lensSelected" placeholder="镜头切换" size="large" class="select-operation" :teleported='false' :disabled="!!liveError || liveLoading || !isStartSteam" @change="onSwitch">
         <el-option v-for="item in lensOption" :key="item.value" :label="item.label" :value="item.value" />
@@ -12,7 +16,7 @@
 
 <script lang="ts" setup>
 import { message } from 'ant-design-vue'
-import { onMounted, defineProps, nextTick, reactive, ref, onUnmounted, watch, computed } from 'vue'
+import { onMounted, defineProps, defineExpose, nextTick, reactive, ref, onUnmounted, watch, computed } from 'vue'
 import { DeviceInfoType } from '/@/types/device'
 import { CURRENT_CONFIG as config } from '/@/api/http/config'
 import { getImageUrl } from '/@/common/url'
@@ -22,6 +26,7 @@ import { useMyStore } from '/@/store'
 import jswebrtc from '/@/vendors/jswebrtc.min.js'
 import srs from '/@/vendors/srs.sdk.js'
 import flvjs from 'flv.js'
+import { canPlayDroneLive, createDroneLivePlayer } from '../utils/drone-live-whep'
 import { resolveLiveVideoSource } from '/@/components/livestream/use-live-video-source'
 const store = useMyStore()
 const props = defineProps<{
@@ -87,17 +92,21 @@ cameraSelected.value = '99-0-0'
 const flvPlayer: any = ref() // flv 参数声明
 const videoRef = ref<HTMLVideoElement | null>(null)
 let retryTimer: number | undefined
+let firstFrameTimer: number | undefined
+let generation = 0
+let playbackRetries = 0
+const droneReady = computed(() => Boolean(props.sn && props.deviceInfo?.device))
 let startingStreamKey = ''
 let activeStreamKey = ''
 
 const isPlay = ref(false)
 const isStartSteam = ref(false)
 onMounted(() => {
-  getcameraInfo()
+  if (droneReady.value) getcameraInfo()
 })
 
-watch(() => props.sn, sn => {
-  if (!sn || sn === device_sn.value) return
+watch([() => props.sn, droneReady], ([sn, ready]) => {
+  generation++
   destroyFlv()
   startingStreamKey = ''
   activeStreamKey = ''
@@ -105,7 +114,8 @@ watch(() => props.sn, sn => {
   isStartSteam.value = false
   isPlay.value = false
   liveError.value = ''
-  getcameraInfo()
+  liveLoading.value = false
+  if (ready) getcameraInfo()
 })
 
 /* 请求后端相机信息
@@ -116,20 +126,22 @@ const liveURL = config.rtcURL
 livetypeSelected.value = 4
 claritySelected.value = 2
 async function getcameraInfo () {
+  if (!droneReady.value || liveLoading.value) return
+  const attempt = generation
+  playbackRetries = 0
   const source = await resolveLiveVideoSource({
     role: 'drone',
     sn: props.sn,
     deviceInfo: props.deviceInfo,
     flvBaseUrl: config.flvURL
   })
-  if (!source) return
+  if (attempt !== generation || !source) return
   device_sn.value = source.deviceSn
   droneSelected.value = source.deviceSn
   cameraSelected.value = source.cameraIndex
   videoId.value = source.videoId
   flvURL.value = source.flvUrl
   liveError.value = ''
-  console.log('[drone-live] resolved flv url', flvURL.value)
   getLiveHttp(getStreamKey())
 }
 
@@ -142,6 +154,7 @@ function getStreamKey () {
 *
 */
 async function getLiveHttp (streamKey = getStreamKey()) {
+  const attempt = generation
   try {
     if (!videoId.value || !device_sn.value) return
     if (streamKey && (streamKey === startingStreamKey || (streamKey === activeStreamKey && flvPlayer.value))) return
@@ -149,33 +162,33 @@ async function getLiveHttp (streamKey = getStreamKey()) {
     liveLoading.value = true
     liveError.value = ''
     destroyFlv()
-    console.log('[drone-live] start', { sn: device_sn.value, videoId: videoId.value })
     const res = await startLivestream({
       url: liveURL,
       video_id: videoId.value,
       url_type: livetypeSelected.value,
       video_quality: claritySelected.value
     })
-    console.log('[drone-live] start result', res)
+    if (attempt !== generation) return
     if (res.code === 0) {
       const whepUrl = res.data.url
-      const urlObj = new URL(whepUrl)
-      const streamName = urlObj.searchParams.get('stream')
-      const flvFileName = streamName + '.flv'
+      const urlObj = new URL(whepUrl, window.location.href)
+      const streamName = urlObj.searchParams.get('stream') ||
+        urlObj.pathname.match(/\/live\/([^/?#]+?)(?:\.flv)?$/i)?.[1]
+      if (!streamName) throw new Error('直播响应缺少流名称')
+      const decodedStreamName = decodeURIComponent(streamName)
+      const flvFileName = decodedStreamName.endsWith('.flv') ? decodedStreamName : `${decodedStreamName}.flv`
       flvURL.value = getImageUrl(config.flvURL, flvFileName)
       isStartSteam.value = true
-      console.log('[drone-live] flv url', flvURL.value)
       nextTick(() => {
-        initFlv(streamKey)
+        if (attempt === generation) initFlv(streamKey)
       })
       return
     }
     if (res.code === 513003 || res.code === 13003) {
       flvURL.value = getImageUrl(config.flvURL, device_sn.value + '-' + cameraSelected.value + '.flv')
       isStartSteam.value = true
-      console.log('[drone-live] fallback flv url', flvURL.value)
       nextTick(() => {
-        initFlv(streamKey)
+        if (attempt === generation) initFlv(streamKey)
       })
       return
     }
@@ -183,19 +196,22 @@ async function getLiveHttp (streamKey = getStreamKey()) {
     isPlay.value = false
     activeStreamKey = ''
     liveError.value = res.message || '无人机直播未开启，请确认无人机在线后重试'
-  } catch (error) {
-    console.warn('[drone-live] start failed', error)
+  } catch {
+    if (attempt !== generation) return
     isStartSteam.value = false
     isPlay.value = false
     activeStreamKey = ''
     liveError.value = '无人机直播开启失败，请确认无人机在线后重试'
   } finally {
-    if (startingStreamKey === streamKey) startingStreamKey = ''
-    liveLoading.value = false
+    if (attempt === generation) {
+      startingStreamKey = ''
+      liveLoading.value = false
+    }
   }
 }
 
 function destroyFlv () {
+  window.clearTimeout(firstFrameTimer)
   if (retryTimer) {
     window.clearTimeout(retryTimer)
     retryTimer = undefined
@@ -230,16 +246,15 @@ const onStop = () => {
  * 初始化
  */
 function initFlv (streamKey = getStreamKey()) {
-  videoRef.value = document.getElementById('videoElement') as HTMLVideoElement
   if (!videoRef.value || !flvURL.value) {
-    retryTimer = window.setTimeout(() => initFlv(streamKey), 1000)
+    liveError.value = '无人机直播地址或播放器不可用'
     return
   }
   if (videoRef.value) {
-    if (flvjs.isSupported()) {
+    if (canPlayDroneLive(flvjs)) {
       try {
         destroyFlv()
-        flvPlayer.value = flvjs.createPlayer({
+        flvPlayer.value = createDroneLivePlayer(flvjs, {
           type: 'flv',
           // url: 'http://127.0.0.1:80/live?port=1935&app=live&stream=test',
           // url: 'http://172.20.63.56:8180/live/12345.flv',
@@ -258,39 +273,44 @@ function initFlv (streamKey = getStreamKey()) {
           autoCleanupSourceBuffer: true,
           // fit: 'fill'
         })
-        flvPlayer.value.on(flvjs.Events.ERROR, (errorType, errorDetail, errorInfo) => {
-          console.warn('[drone-live] flv error', errorType, errorDetail, errorInfo)
-          if (flvPlayer.value) {
-            destroyFlv()
-            isPlay.value = false
-            activeStreamKey = ''
+        const player = flvPlayer.value
+        const onFailure = () => {
+          if (flvPlayer.value !== player) return
+          destroyFlv()
+          isPlay.value = false
+          activeStreamKey = ''
+          if (++playbackRetries <= 2) {
             retryTimer = window.setTimeout(() => initFlv(streamKey), 1500)
+          } else {
+            liveError.value = '未收到无人机视频，请重试'
           }
-        })
+        }
+        player.on(flvjs.Events.ERROR, onFailure)
+        firstFrameTimer = window.setTimeout(onFailure, 20000)
         if (flvPlayer.value) {
           flvPlayer.value.attachMediaElement(videoRef.value)
           flvPlayer.value.load()
-          if (videoRef.value.readyState >= 2) {
-            flvPlayer.value.play().catch(() => {})
-          } else {
-            videoRef.value.addEventListener('loadedmetadata', () => {
-              flvPlayer.value?.play().catch(() => {})
-            }, { once: true })
-          }
         }
-        isPlay.value = true
         activeStreamKey = streamKey
       } catch (error) {
         console.log('创建播放器实例时发生错误:', error)
         isPlay.value = false
         activeStreamKey = ''
+        liveError.value = '无法创建无人机播放器，请重试'
       }
     } else {
       isPlay.value = false
       activeStreamKey = ''
+      liveError.value = '当前浏览器不支持无人机直播播放'
       console.log('由于视频文件损坏或是该视频使用了你的浏览器不支持的功能')
     }
   }
+}
+
+function onPlaying () {
+  if (!flvPlayer.value) return
+  window.clearTimeout(firstFrameTimer)
+  isPlay.value = true
 }
 
 /**
@@ -313,25 +333,10 @@ const destory = () => {
   activeStreamKey = ''
 }
 onUnmounted(() => {
+  generation++
   // onStop()
   // 后端直播需要常驻给上级平台拉流，离开页面不调用 onStop，只销毁前端播放器。
   destory()
-})
-
-// 根据设备osd信息更新信息
-watch(() => props.deviceInfo, (value) => {
-  console.log('已经监听')
-  if (value.device && !isPlay.value) {
-    isPlay.value = true
-    console.log('开始执行')
-    device_sn.value = props.sn
-    if (!isStartSteam.value) {
-      getcameraInfo()
-    }
-  }
-}, {
-  immediate: true,
-  deep: true
 })
 
 const onSwitch = () => {
@@ -348,6 +353,16 @@ const onSwitch = () => {
     }
   })
 }
+
+async function switchLiveLens (lens: string, payloadIndex: string) {
+  const id = videoId.value
+  if (!isStartSteam.value || liveLoading.value || !id || liveError.value) throw new Error('无人机直播尚未就绪')
+  if (id.split('/')[0] !== props.sn || !payloadIndex) throw new Error('当前直播与所选负载相机不一致')
+  const res = await changeLivestreamLens({ video_id: id, video_type: lens })
+  if (res.code !== 0) throw new Error(res.message || `直播镜头切换失败，错误码：${res.code}`)
+  if (videoId.value === id) lensSelected.value = lens
+}
+defineExpose({ switchLiveLens })
 
 </script>
 
@@ -402,5 +417,9 @@ const onSwitch = () => {
   position: absolute;
   inset: 0;
   background: #111;
+  color: #fff;
+  display: grid;
+  place-content: center;
+  gap: 8px;
 }
 </style>

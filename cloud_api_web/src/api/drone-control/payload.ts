@@ -16,7 +16,6 @@ export async function postPayloadAuth (sn: string, body: PostPayloadAuthBody): P
   return resp.data
 }
 
-// TODO: 画面拖动控制
 export enum PayloadCommandsEnum {
   CameraModeSwitch = 'camera_mode_switch',
   CameraPhotoTake = 'camera_photo_take',
@@ -25,7 +24,8 @@ export enum PayloadCommandsEnum {
   CameraFocalLengthSet = 'camera_focal_length_set',
   GimbalReset = 'gimbal_reset',
   CameraAim = 'camera_aim',
-  CameraLookAt = 'camera_look_at'
+  CameraLookAt = 'camera_look_at',
+  CameraScreenDrag = 'camera_screen_drag'
 }
 
 export interface PostCameraModeBody {
@@ -72,6 +72,13 @@ export interface PostCameraLookAtBody{
   longitude: number
 }
 
+export interface PostCameraScreenDragBody {
+  payload_index: string
+  locked: boolean
+  pitch_speed: number
+  yaw_speed: number
+}
+
 export type PostPayloadCommandsBody = {
   cmd: PayloadCommandsEnum.CameraModeSwitch,
   data: PostCameraModeBody
@@ -93,6 +100,12 @@ export type PostPayloadCommandsBody = {
 } | {
   cmd: PayloadCommandsEnum.CameraAim,
   data: PostCameraAimBody
+} | {
+  cmd: PayloadCommandsEnum.CameraLookAt,
+  data: PostCameraLookAtBody
+} | {
+  cmd: PayloadCommandsEnum.CameraScreenDrag,
+  data: PostCameraScreenDragBody
 }
 
 // 发送负载名称

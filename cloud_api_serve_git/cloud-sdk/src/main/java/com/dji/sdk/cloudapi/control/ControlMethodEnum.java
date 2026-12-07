@@ -43,6 +43,8 @@ public enum ControlMethodEnum {
 
     CAMERA_LOOK_AT("camera_look_at"),
 
+    CAMERA_SCREEN_DRAG("camera_screen_drag"),
+
     CAMERA_SCREEN_SPLIT("camera_screen_split"),
 
     PHOTO_STORAGE_SET("photo_storage_set"),
@@ -67,7 +69,13 @@ public enum ControlMethodEnum {
 
     DRONE_CONTROL("drone_control"),
 
+    STICK_CONTROL("stick_control"),
+
     DRONE_EMERGENCY_STOP("drone_emergency_stop"),
+
+    DRC_EMERGENCY_LANDING("drc_emergency_landing"),
+
+    DRC_FORCE_LANDING("drc_force_landing"),
 
     HEART_BEAT("heart_beat"),
 

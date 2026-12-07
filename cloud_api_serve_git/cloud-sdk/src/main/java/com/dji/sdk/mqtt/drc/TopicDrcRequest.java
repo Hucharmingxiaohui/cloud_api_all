@@ -1,6 +1,7 @@
 package com.dji.sdk.mqtt.drc;
 
 import com.dji.sdk.mqtt.CommonTopicRequest;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**
  * @author sean
@@ -10,6 +11,9 @@ import com.dji.sdk.mqtt.CommonTopicRequest;
 public class TopicDrcRequest<T> extends CommonTopicRequest<T> {
 
     private String method;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private Long seq;
 
     public TopicDrcRequest() {
     }
@@ -27,6 +31,15 @@ public class TopicDrcRequest<T> extends CommonTopicRequest<T> {
 
     public String getMethod() {
         return method;
+    }
+
+    public Long getSeq() {
+        return seq;
+    }
+
+    public TopicDrcRequest<T> setSeq(Long seq) {
+        this.seq = seq;
+        return this;
     }
 
     public TopicDrcRequest<T> setMethod(String method) {

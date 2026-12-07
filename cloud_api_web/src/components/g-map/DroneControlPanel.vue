@@ -37,6 +37,9 @@
           <Button type="primary" size="small" danger ghost @click="handleEmergencyStop" >
             <template #icon><PauseCircleOutlined/></template><span>Break</span>
           </Button>
+          <Button size="small" ghost @click="handleEmergencyLanding">紧急降落</Button>
+          <Button size="small" ghost @click="handleForceLanding">强制降落</Button>
+          <Button size="small" ghost @click="handleCancelLanding">取消降落</Button>
         </div>
         <div class="row">
           <DroneControlPopover
@@ -455,13 +458,19 @@ const deviceTopicInfo: DeviceTopicInfo = reactive({
   subTopic: ''
 })
 
-useMqtt(deviceTopicInfo)
+const mqttHooks = useMqtt(deviceTopicInfo)
 
 // 飞行控制
 // const drcState = computed(() => {
 //   return store.state.deviceState?.dockInfo[props.sn]?.link_osd?.drc_state === DrcStateEnum.CONNECTED
 // })
 const flightController = ref(false)
+
+watch(clientId, () => {
+  flightController.value = false
+  deviceTopicInfo.subTopic = ''
+  deviceTopicInfo.pubTopic = ''
+})
 
 async function onClickFightControl () {
   if (flightController.value) {
@@ -473,11 +482,17 @@ async function onClickFightControl () {
 
 // 进入飞行控制
 async function enterFlightControl () {
+  const sessionId = clientId.value
+  if (!sessionId) {
+    message.error('DRC MQTT is not connected. Reopen the device window.')
+    return
+  }
   try {
     const { code, data } = await postDrcEnter({
-      client_id: clientId.value,
+      client_id: sessionId,
       dock_sn: props.sn,
     })
+    if (clientId.value !== sessionId) return
     if (code === 0) {
       flightController.value = true
       if (data.sub && data.sub.length > 0) {
@@ -498,6 +513,7 @@ async function enterFlightControl () {
 
 // 退出飞行控制
 async function exitFlightCOntrol () {
+  resetControlState()
   try {
     const { code } = await postDrcExit({
       client_id: clientId.value,
@@ -519,8 +535,11 @@ const { drcInfo, errorInfo } = useDroneControlMqttEvent(props.sn)
 const {
   handleKeyup,
   handleEmergencyStop,
+  handleEmergencyLanding,
+  handleForceLanding,
+  handleCancelLanding,
   resetControlState,
-} = useManualControl(deviceTopicInfo, flightController)
+} = useManualControl(deviceTopicInfo, computed(() => flightController.value && droneControlSource.value === ControlSource.A), mqttHooks)
 
 function onMouseDown (type: KeyCode) {
   handleKeyup(type)
@@ -531,20 +550,45 @@ function onMouseUp () {
 }
 
 // 负载控制
-const payloadSelectInfo = {
+const payloadSelectInfo = reactive({
   value: null as any,
   controlSource: undefined as undefined | ControlSource,
   options: [] as any,
   payloadIndex: '' as string,
   camera: undefined as undefined | DeviceOsdCamera // 当前负载osd信息
+})
+
+function getOsdPayloadIndex () {
+  return props.deviceInfo?.device?.cameras?.find(item => item.payload_index)?.payload_index || ''
+}
+
+function getPayloadIndex (payload?: { payload_index?: string }) {
+  return payload?.payload_index || getOsdPayloadIndex()
+}
+
+function getPayloadOptions (payloads?: any[] | null) {
+  if (payloads && payloads.length > 0) {
+    return payloads.map(item => ({ label: item.payload_name || item.payload_sn, value: item.payload_sn }))
+  }
+  return (props.deviceInfo?.device?.cameras || []).map(item => ({
+    label: `相机 ${item.payload_index}`,
+    value: item.payload_index,
+  }))
 }
 
 const handlePayloadChange = (value: string) => {
   const payload = props.payloads?.find(item => item.payload_sn === value)
   if (payload) {
-    payloadSelectInfo.payloadIndex = payload.payload_index || ''
+    payloadSelectInfo.payloadIndex = getPayloadIndex(payload)
     payloadSelectInfo.controlSource = payload.control_source
     payloadSelectInfo.camera = undefined
+    return
+  }
+  const camera = props.deviceInfo?.device?.cameras?.find(item => item.payload_index === value)
+  if (camera) {
+    payloadSelectInfo.payloadIndex = camera.payload_index
+    payloadSelectInfo.controlSource = payloadSelectInfo.controlSource || ControlSource.B
+    payloadSelectInfo.camera = camera
   }
 }
 
@@ -566,14 +610,19 @@ watch(() => props.payloads, (payloads) => {
   if (payloads && payloads.length > 0) {
     payloadSelectInfo.value = payloads[0].payload_sn
     payloadSelectInfo.controlSource = payloads[0].control_source || ControlSource.B
-    payloadSelectInfo.payloadIndex = payloads[0].payload_index || ''
-    payloadSelectInfo.options = payloads.map(item => ({ label: item.payload_name, value: item.payload_sn }))
+    payloadSelectInfo.payloadIndex = getPayloadIndex(payloads[0])
+    payloadSelectInfo.options = getPayloadOptions(payloads)
     payloadSelectInfo.camera = undefined
   } else {
     payloadSelectInfo.value = null
     payloadSelectInfo.controlSource = undefined
-    payloadSelectInfo.options = []
-    payloadSelectInfo.payloadIndex = ''
+    payloadSelectInfo.options = getPayloadOptions(null)
+    const firstCamera = props.deviceInfo?.device?.cameras?.[0]
+    if (firstCamera) {
+      payloadSelectInfo.value = firstCamera.payload_index
+      payloadSelectInfo.payloadIndex = firstCamera.payload_index
+      payloadSelectInfo.controlSource = ControlSource.B
+    }
     payloadSelectInfo.camera = undefined
   }
 }, {
@@ -582,7 +631,19 @@ watch(() => props.payloads, (payloads) => {
 })
 watch(() => props.deviceInfo.device, (droneOsd) => {
   if (droneOsd && droneOsd.cameras) {
+    if (!payloadSelectInfo.payloadIndex) {
+      payloadSelectInfo.payloadIndex = getOsdPayloadIndex()
+    }
     payloadSelectInfo.camera = droneOsd.cameras.find(item => item.payload_index === payloadSelectInfo.payloadIndex)
+    if ((!props.payloads || props.payloads.length === 0) && payloadSelectInfo.options.length === 0) {
+      payloadSelectInfo.options = getPayloadOptions(null)
+      const firstCamera = droneOsd.cameras[0]
+      if (firstCamera) {
+        payloadSelectInfo.value = firstCamera.payload_index
+        payloadSelectInfo.payloadIndex = firstCamera.payload_index
+        payloadSelectInfo.controlSource = payloadSelectInfo.controlSource || ControlSource.B
+      }
+    }
   } else {
     payloadSelectInfo.camera = undefined
   }
@@ -592,7 +653,7 @@ watch(() => props.deviceInfo.device, (droneOsd) => {
 })
 
 // ws 消息通知
-const { droneControlSource, payloadControlSource } = useDroneControlWsEvent(props.sn, payloadSelectInfo.value)
+const { droneControlSource, payloadControlSource } = useDroneControlWsEvent(props.sn, computed(() => payloadSelectInfo.value))
 watch(() => payloadControlSource, (controlSource) => {
   payloadSelectInfo.controlSource = controlSource.value
 }, {
@@ -759,10 +820,10 @@ async function onCameraAimConfirm (confirm: boolean) {
   cameraAimPopoverData.visible = false
 }
 
-watch(() => errorInfo, (errorInfo) => {
-  if (errorInfo.value) {
-    message.error(errorInfo.value)
-    console.error(errorInfo.value)
+watch(errorInfo, (error) => {
+  if (error) {
+    message.error(error)
+    console.error(error)
     errorInfo.value = ''
   }
 }, {

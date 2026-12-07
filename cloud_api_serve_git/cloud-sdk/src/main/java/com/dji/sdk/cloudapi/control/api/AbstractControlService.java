@@ -342,6 +342,20 @@ public abstract class AbstractControlService {
     }
 
     /**
+     * Payload control - screen drag.
+     * @param gateway
+     * @param request   data
+     * @return services_reply
+     */
+    @CloudSDKVersion(since = CloudSDKVersionEnum.V1_0_0, exclude = GatewayTypeEnum.RC)
+    public TopicServicesResponse<ServicesReplyData> cameraScreenDrag(GatewayManager gateway, CameraScreenDragRequest request) {
+        return servicesPublish.publish(
+                gateway.getGatewaySn(),
+                ControlMethodEnum.CAMERA_SCREEN_DRAG.getMethod(),
+                request);
+    }
+
+    /**
      * Payload control - screen split
      * @param gateway
      * @param request   data
@@ -584,6 +598,20 @@ public abstract class AbstractControlService {
     }
 
     /**
+     * DRC stick control for DJI Dock 3.
+     * @param gateway
+     * @param request   data
+     */
+    @CloudSDKVersion(exclude = GatewayTypeEnum.RC, include = GatewayTypeEnum.DOCK3)
+    public void stickControlDown(GatewayManager gateway, StickControlRequest request) {
+        drcDownPublish.publishWithSequence(
+                gateway.getGatewaySn(),
+                ControlMethodEnum.STICK_CONTROL.getMethod(),
+                request.getSeq(),
+                request);
+    }
+
+    /**
      * Drc up notification of drone control result
      * @param request  data
      * @param headers   The headers for a {@link Message}.
@@ -600,9 +628,21 @@ public abstract class AbstractControlService {
      */
     @CloudSDKVersion(exclude = GatewayTypeEnum.RC)
     public void droneEmergencyStopDown(GatewayManager gateway) {
-        drcDownPublish.publish(
+        drcDownPublish.publishWithSequence(
                 gateway.getGatewaySn(),
                 ControlMethodEnum.DRONE_EMERGENCY_STOP.getMethod());
+    }
+
+    @CloudSDKVersion(exclude = GatewayTypeEnum.RC)
+    public void drcEmergencyLandingDown(GatewayManager gateway) {
+        drcDownPublish.publishWithSequence(gateway.getGatewaySn(),
+                ControlMethodEnum.DRC_EMERGENCY_LANDING.getMethod());
+    }
+
+    @CloudSDKVersion(exclude = GatewayTypeEnum.RC)
+    public void drcForceLandingDown(GatewayManager gateway) {
+        drcDownPublish.publishWithSequence(gateway.getGatewaySn(),
+                ControlMethodEnum.DRC_FORCE_LANDING.getMethod());
     }
 
     /**

@@ -155,7 +155,7 @@ public class DroneControlServiceImpl implements DroneControlService {
             LocalDateTime dateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(currentTimeMillis), ZoneId.systemDefault());
             LocalDateTime dateTimePlusOneDay = dateTime.plus(1, ChronoUnit.DAYS);
             long newTimeMillis = dateTimePlusOneDay.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
-            drcModeParam.setExpireSec(newTimeMillis);
+            drcModeParam.setExpireSec(newTimeMillis / 1000);
             drcService.deviceDrcEnter("e3dea0f5-37f2-4d79-ae58-490af3228069",drcModeParam);
             return "true";
         }
@@ -175,7 +175,7 @@ public class DroneControlServiceImpl implements DroneControlService {
 //            LocalDateTime dateTimePlusOneDay = dateTime.plus(1, ChronoUnit.DAYS);
 //            long newTimeMillis = dateTimePlusOneDay.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
 //            drcModeParam.setExpireSec(newTimeMillis);
-            drcService.deviceDrcEnter("e3dea0f5-37f2-4d79-ae58-490af3228069",drcModeParam);
+            drcService.deviceDrcExit("e3dea0f5-37f2-4d79-ae58-490af3228069",drcModeParam);
             return "true";
         }
         return "false";
@@ -206,10 +206,10 @@ public class DroneControlServiceImpl implements DroneControlService {
 
             // 将加一天后的LocalDateTime对象转换回时间戳
             long newTimeMillis = dateTimePlusOneDay.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
-            drcModeParam.setExpireSec(newTimeMillis);
+            drcModeParam.setExpireSec(newTimeMillis / 1000);
             drcService.deviceDrcEnter("e3dea0f5-37f2-4d79-ae58-490af3228069",drcModeParam);
             //2.急停
-            drcDownPublish.publish(sn, ControlMethodEnum.DRONE_EMERGENCY_STOP.getMethod());
+            drcDownPublish.publishWithSequence(sn, ControlMethodEnum.DRONE_EMERGENCY_STOP.getMethod());
             return "true";
         }
         return "false";
@@ -243,14 +243,28 @@ public class DroneControlServiceImpl implements DroneControlService {
 
             // 将加一天后的LocalDateTime对象转换回时间戳
             long newTimeMillis = dateTimePlusOneDay.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
-            drcModeParam.setExpireSec(newTimeMillis);
+            drcModeParam.setExpireSec(newTimeMillis / 1000);
             drcService.deviceDrcEnter("e3dea0f5-37f2-4d79-ae58-490af3228069",drcModeParam);
             //紧急降落
-            drcDownPublish.publish(sn,"drone_emergency_stop");
+            drcDownPublish.publishWithSequence(sn, ControlMethodEnum.DRC_EMERGENCY_LANDING.getMethod());
             return "true";
         }
         //4.自动降落
         return "false";
+    }
+
+    @Override
+    public String drcForceLanding(String sn) {
+        if (!deviceRedisService.checkDeviceOnline(sn) || !"true".equals(deviceDrcEnter(sn))) {
+            return "false";
+        }
+        drcDownPublish.publishWithSequence(sn, ControlMethodEnum.DRC_FORCE_LANDING.getMethod());
+        return "true";
+    }
+
+    @Override
+    public String drcCancelLanding(String sn) {
+        return deviceRedisService.checkDeviceOnline(sn) ? droneEmergencyStop(sn) : "false";
     }
 
     @Override
@@ -328,6 +342,8 @@ public class DroneControlServiceImpl implements DroneControlService {
         {
             return this.drcEmergencyLanding(sn);
         }
+        if(Type.equals("20001")&&Command.equals("4")&&Item.equals("2")) return this.drcForceLanding(sn);
+        if(Type.equals("20001")&&Command.equals("4")&&Item.equals("3")) return this.drcCancelLanding(sn);
         //控制模式切换：进入drc模式
         if(Type.equals("20001")&&Command.equals("5")&&Item.equals("1"))
         {

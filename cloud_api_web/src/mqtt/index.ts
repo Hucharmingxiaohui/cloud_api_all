@@ -36,6 +36,7 @@ export class UranusMqtt extends EventEmitter {
     })
     this._hasInit = true
     if (this._client) {
+      this._client.on('connect', this._onConnect)
       this._client.on('reconnect', this._onReconnect)
 
       // 消息监听
@@ -51,10 +52,8 @@ export class UranusMqtt extends EventEmitter {
 
   // 发布
   publishMqtt = (topic: string, body: string | Buffer, opts?: IClientPublishOptions) => {
-    if (!this._client?.connected) {
-      this.initMqtt()
-    }
-    this._client?.publish(topic, body, opts || {}, (error?: Error, packet?: Packet) => {
+    if (!this._client?.connected) return
+    this._client.publish(topic, body, opts || {}, (error?: Error, packet?: Packet) => {
       if (error) {
         window.console.error('mqtt publish error,', error, packet)
       }
@@ -63,9 +62,7 @@ export class UranusMqtt extends EventEmitter {
 
   // 订阅
   subscribeMqtt = (topic: string) => {
-    if (!this._client?.connected) {
-      this.initMqtt()
-    }
+    if (!this._client?.connected) return
     window.console.log('subscribeMqtt>>>>>', topic)
     this._client?.subscribe(topic, (error: Error, granted: ISubscriptionGrant[]) => {
       window.console.log('mqtt subscribe,', error, granted)
@@ -81,7 +78,18 @@ export class UranusMqtt extends EventEmitter {
   // 关闭 mqtt 客户端
   destroyed = () => {
     window.console.log('mqtt destroyed')
-    this._client?.end()
+    this._client?.removeListener('connect', this._onConnect)
+    this._client?.removeListener('reconnect', this._onReconnect)
+    this._client?.removeListener('message', this._onMessage)
+    this._client?.removeListener('close', this._onClose)
+    this.removeAllListeners()
+    this._client?.end(true)
+    this._client = null
+    this._hasInit = false
+  }
+
+  _onConnect = () => {
+    this.emit('onStatus', { status: 'open' })
   }
 
   _onReconnect = () => {

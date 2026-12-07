@@ -17,6 +17,8 @@ public class CameraPhotoTakeImpl extends PayloadCommandsHandler {
     @Override
     public boolean canPublish(String deviceSn) {
         super.canPublish(deviceSn);
-        return CameraStateEnum.WORKING != osdCamera.getPhotoState() && osdCamera.getRemainPhotoNum() > 0;
+        // An absent capacity reading is not evidence that the card is full.
+        return CameraStateEnum.WORKING != osdCamera.getPhotoState()
+                && (osdCamera.getRemainPhotoNum() == null || osdCamera.getRemainPhotoNum() > 0);
     }
 }

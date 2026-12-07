@@ -1,7 +1,11 @@
 export enum DRC_METHOD {
   HEART_BEAT = 'heart_beat',
   DRONE_CONTROL = 'drone_control', // 飞行控制-虚拟摇杆
+  STICK_CONTROL = 'stick_control', // 飞行控制-DJI Dock 3摇杆
   DRONE_EMERGENCY_STOP = 'drone_emergency_stop', // 急停
+  DRC_EMERGENCY_LANDING = 'drc_emergency_landing',
+  DRC_FORCE_LANDING = 'drc_force_landing',
+  DRC_DRONE_STATE_PUSH = 'drc_drone_state_push',
   OSD_INFO_PUSH = 'osd_info_push', // 高频osd信息上报
   HSI_INFO_PUSH = 'hsi_info_push', // 避障信息上报
   DELAY_TIME_INFO_PUSH = 'delay_info_push', // 图传链路延时信息上报
@@ -16,13 +20,13 @@ export enum DRC_METHOD {
   SPEAKER_PLAY_PROGRESS = 'drc_speaker_play_progress',
 }
 
-// 手动控制
-export interface DroneControlProtocol {
-  x?: number; // 水平方向速度，正值为A指令  负值为D指令 单位：m/s
-  y?: number; // 前进后退方向速度，正值为W指令  负值为S指令 单位：m/s
-  h?: number;// 上下高度值，正值为上升指令  负值为下降指令 单位：m
-  w?: number; // 机头角速度，正值为顺时针，负值为逆时针 单位：degree/s   （web端暂无此设计）
-  seq?: number; // 从0计时
+// DJI Dock 3手动控制摇杆值
+export interface StickControlProtocol {
+  roll: number;
+  pitch: number;
+  throttle: number;
+  yaw: number;
+  gimbal_pitch?: number;
 }
 
 // 低延时osd
@@ -78,4 +82,12 @@ export interface DrcResponseInfo {
   output: {
     seq: number
   }
+}
+
+export interface DrcDroneStatePush {
+  drone_state?: number;
+  mode_code?: number;
+  result?: number;
+  message?: string;
+  [key: string]: unknown;
 }

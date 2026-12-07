@@ -1,6 +1,6 @@
 package com.dji.sample.component.mqtt.config;
 
-import com.auth0.jwt.algorithms.Algorithm;
+import com.auth0.jwt.JWT;
 import com.dji.sample.common.util.JwtUtil;
 import com.dji.sample.component.mqtt.model.MqttClientOptions;
 import com.dji.sample.component.mqtt.model.MqttProtocolEnum;
@@ -8,6 +8,7 @@ import com.dji.sample.component.mqtt.model.MqttUseEnum;
 import com.dji.sdk.cloudapi.control.DrcModeMqttBroker;
 import lombok.Data;
 import org.eclipse.paho.client.mqttv3.MqttConnectOptions;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -29,6 +30,18 @@ import java.util.Map;
 public class MqttPropertyConfiguration {
 
     private static Map<MqttUseEnum, MqttClientOptions> mqtt;
+    private static String dockDrcAddress;
+    private static boolean dockDrcTls;
+
+    @Value("${drc.dock.address:}")
+    void setDockDrcAddress(String address) {
+        dockDrcAddress = address.trim();
+    }
+
+    @Value("${drc.dock.enable-tls:false}")
+    void setDockDrcTls(boolean tls) {
+        dockDrcTls = tls;
+    }
 
     public void setMqtt(Map<MqttUseEnum, MqttClientOptions> mqtt) {
         MqttPropertyConfiguration.mqtt = mqtt;
@@ -94,25 +107,55 @@ public class MqttPropertyConfiguration {
      * Get the connection parameters of the mqtt client of the drc link.
      * @param clientId
      * @param username
-     * @param age   The validity period of the token. unit: s
+     * @param ttlSeconds The validity period of the token in seconds.
      * @param map   Custom data added in token.
      * @return
      */
-    public static DrcModeMqttBroker getMqttBrokerWithDrc(String clientId, String username, Long age, Map<String, ?> map) {
-        if (!mqtt.containsKey(MqttUseEnum.DRC)) {
+    public static DrcModeMqttBroker getMqttBrokerWithDrc(String clientId, String username, Long ttlSeconds, Map<String, ?> map) {
+        MqttClientOptions options = mqtt.get(MqttUseEnum.DRC);
+        if (options == null) {
             throw new RuntimeException("Please configure the drc link parameters of mqtt in the backend configuration file first.");
         }
-        Algorithm algorithm = JwtUtil.algorithm;
+        if (options.getProtocol() != MqttProtocolEnum.WS && options.getProtocol() != MqttProtocolEnum.WSS) {
+            throw new IllegalStateException("mqtt.DRC requires WS or WSS for the browser.");
+        }
+        if (!StringUtils.hasText(options.getHost()) || options.getPort() == null
+                || options.getPort() < 1 || options.getPort() > 65535
+                || !StringUtils.hasText(options.getPath()) || !options.getPath().startsWith("/")) {
+            throw new IllegalStateException("Invalid MQTT DRC WebSocket endpoint configuration.");
+        }
+        return createDrcBroker(getMqttAddress(options), options.getProtocol() == MqttProtocolEnum.WSS,
+                clientId, username, ttlSeconds, map);
+    }
 
-        String token = JwtUtil.createToken(map, age, algorithm, null, null);
+    public static DrcModeMqttBroker getDockDrcBroker(String clientId, String username, long ttlSeconds, Map<String, ?> claims) {
+        if (!StringUtils.hasText(dockDrcAddress)) {
+            return getMqttBrokerWithDrc(clientId, username, ttlSeconds, claims);
+        }
+        if (!dockDrcAddress.matches("[A-Za-z0-9.-]+:[0-9]{1,5}")) {
+            throw new IllegalStateException("drc.dock.address must be a hostname or IPv4 address followed by a port.");
+        }
+        int port = Integer.parseInt(dockDrcAddress.substring(dockDrcAddress.lastIndexOf(':') + 1));
+        if (port < 1 || port > 65535) {
+            throw new IllegalStateException("Invalid port in drc.dock.address.");
+        }
+        return createDrcBroker(dockDrcAddress, dockDrcTls, clientId, username, ttlSeconds, claims);
+    }
+
+    private static DrcModeMqttBroker createDrcBroker(String address, boolean tls, String clientId, String username,
+                                                    long ttlSeconds, Map<String, ?> map) {
+        if (ttlSeconds < 1800 || ttlSeconds > 86400) {
+            throw new IllegalArgumentException("DRC TTL must be between 1800 and 86400 seconds.");
+        }
+        String token = JwtUtil.createToken(map, Math.multiplyExact(ttlSeconds, 1000L), JwtUtil.algorithm, null, null);
 
         return new DrcModeMqttBroker()
-                .setAddress(getMqttAddress(mqtt.get(MqttUseEnum.DRC)))
+                .setAddress(address)
                 .setUsername(username)
                 .setClientId(clientId)
-                .setExpireTime(System.currentTimeMillis() / 1000 + age)
+                .setExpireTime(JWT.decode(token).getExpiresAt().toInstant().getEpochSecond())
                 .setPassword(token)
-                .setEnableTls(false);
+                .setEnableTls(tls);
     }
 
 

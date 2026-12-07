@@ -477,7 +477,7 @@ function toRemoteDebug (e: any, device: OnlineDevice, isDock: boolean, isClick: 
   // 设置航线信息
   localStorage.setItem('currentTask', JSON.stringify(tasksByDock.value[device.gateway.sn] || ''))
 
-  router.push({ path: '/remoteDebug', state: { name: '' } })
+  router.push({ path: '/remoteDebug', query: { dock_sn: device.gateway.sn }, state: { name: '' } })
 }
 
 // 地图显示航线
@@ -826,37 +826,37 @@ function openLivestreamAgora () {
         }
       }
       .group_32 {
-        width: 70px;
+        flex: 0 0 92px;
         height: 53px;
-        margin: 10px 0 0 23px;
+        margin: 10px 0 0 1px;
         .group_6 {
           background-color: rgba(0, 218, 71, 0.11);
           border-radius: 2px;
-          width: 70px;
-          height: 18px;
+          box-sizing: border-box;
+          width: 92px;
+          height: 34px;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
           border: 0.800000011920929px solid rgba(0, 218, 71, 0.78);
           cursor: pointer;
           .section_2 {
             background: url('/@/assets/v4/icon1.png') 100% no-repeat;
             // box-shadow: 0px 0px 4px 0px rgba(0, 255, 68, 0.5);
             // background-color: rgba(175, 255, 199, 1);
-            width: 25px;
-            height: 9px;
-            margin-top: 4px;
+            background-size: contain;
+            width: 16px;
+            height: 16px;
             // margin: 4px 0 0 8px;
           }
           .text_12 {
-            width: 30px;
-            height: 13px;
-            overflow-wrap: break-word;
             color: rgba(15, 216, 80, 1);
-            font-size: 10px;
+            font-size: 15px;
             font-family: Google Sans-Medium;
             font-weight: 500;
             text-align: left;
             white-space: nowrap;
-            line-height: 10px;
-            margin: 2px 15px 0 8px;
+            line-height: 1.2;
           }
         }
         .block_2 {

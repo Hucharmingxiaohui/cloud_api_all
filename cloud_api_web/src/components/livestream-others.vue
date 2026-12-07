@@ -20,6 +20,7 @@ import { getRoot } from '/@/root'
 import jswebrtc from '/@/vendors/jswebrtc.min.js'
 import srs from '/@/vendors/srs.sdk.js'
 import flvjs from 'flv.js'
+import { canPlayDroneLive, createDroneLivePlayer } from '../utils/drone-live-whep'
 import { resolveLiveVideoSource } from '/@/components/livestream/use-live-video-source'
 
 const props = defineProps<{
@@ -188,10 +189,10 @@ function initFlv () {
     return
   }
   if (videoRef.value) {
-    if (flvjs.isSupported()) {
+    if (canPlayDroneLive(flvjs)) {
       try {
         destory()
-        flvPlayer.value = flvjs.createPlayer({
+        flvPlayer.value = createDroneLivePlayer(flvjs, {
           type: 'flv',
           // url: 'http://127.0.0.1:80/live?port=1935&app=live&stream=test',
           // url: 'http://172.20.63.56:8180/live/12345.flv',

@@ -228,6 +228,8 @@ function initFlv (streamKey = getStreamKey()) {
           }
         })
         if (flvPlayer.value) {
+          videoRef.value.muted = true
+          videoRef.value.playsInline = true
           flvPlayer.value.attachMediaElement(videoRef.value)
           flvPlayer.value.load()
           if (videoRef.value.readyState >= 2) {

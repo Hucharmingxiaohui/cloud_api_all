@@ -76,6 +76,26 @@ public class CameraLookAtRequest extends BaseModel {
         return this;
     }
 
+    public PayloadIndex getPayloadIndex() {
+        return payloadIndex;
+    }
+
+    public Boolean getLocked() {
+        return locked;
+    }
+
+    public Float getLatitude() {
+        return latitude;
+    }
+
+    public Float getLongitude() {
+        return longitude;
+    }
+
+    public Float getHeight() {
+        return height;
+    }
+
     public CameraLookAtRequest setLocked(Boolean locked) {
         this.locked = locked;
         return this;

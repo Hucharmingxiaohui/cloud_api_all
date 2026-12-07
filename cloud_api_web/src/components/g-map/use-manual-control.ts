@@ -7,11 +7,9 @@ import {
 import { message } from 'ant-design-vue'
 import {
   DRC_METHOD,
-  DroneControlProtocol,
+  StickControlProtocol,
 } from '/@/types/drc'
 import { DeviceTopicInfo, DrcMqttPublisher } from './use-mqtt'
-
-let myInterval: any
 
 export enum KeyCode {
   KEY_W = 'KeyW',
@@ -24,142 +22,175 @@ export enum KeyCode {
   ARROW_DOWN = 'ArrowDown',
 }
 
+const STICK_CENTER = 1024
+// Keyboard input has no proportional travel; keep each press below full throw.
+// Use a moderate throw so short presses produce a useful response without
+// reaching the protocol limits (364..1684).
+const STICK_KEY_OFFSET = 320
+const PUBLISH_INTERVAL = 100
+
 export function useManualControl (
   deviceTopicInfo: DeviceTopicInfo,
   isCurrentFlightController: Ref<boolean>,
   mqttHooks: DrcMqttPublisher
 ) {
   const activeCodeKey = ref(null) as Ref<KeyCode | null>
-  let seq = 0
-  function handlePublish (params: DroneControlProtocol) {
-    const body = {
-      method: DRC_METHOD.DRONE_CONTROL,
-      data: params,
+  const pressedKeys = new Set<KeyCode>()
+  let publishInterval: ReturnType<typeof setInterval> | undefined
+  let seq = 1
+  let listenersActive = false
+
+  function neutralStickData (): StickControlProtocol {
+    return {
+      roll: STICK_CENTER,
+      pitch: STICK_CENTER,
+      throttle: STICK_CENTER,
+      yaw: STICK_CENTER,
     }
-    handleClearInterval()
-    myInterval = setInterval(() => {
-      body.data.seq = seq++
-      seq++
-      window.console.log('keyCode>>>>', activeCodeKey.value, body)
-      mqttHooks?.publishMqtt(deviceTopicInfo.pubTopic, body, { qos: 0 })
-    }, 50)
+  }
+
+  function publish (data: StickControlProtocol) {
+    mqttHooks.publishMqtt(deviceTopicInfo.pubTopic, {
+      method: DRC_METHOD.STICK_CONTROL,
+      seq: seq++,
+      data,
+    }, { qos: 0 })
+  }
+
+  function canControl () {
+    return isCurrentFlightController.value && mqttHooks.mqttState.value && deviceTopicInfo.pubTopic && deviceTopicInfo.subTopic
+  }
+
+  function stopPublishing (sendNeutral = true) {
+    const wasPublishing = publishInterval !== undefined
+    if (publishInterval !== undefined) {
+      clearInterval(publishInterval)
+      publishInterval = undefined
+    }
+    pressedKeys.clear()
+    activeCodeKey.value = null
+    // Losing flight-control ownership must still release the last stick value while
+    // the publish topic is available. Once the topic is cleared, no safe packet can
+    // be sent and the device-side timeout remains the fallback.
+    if (sendNeutral && wasPublishing && deviceTopicInfo.pubTopic) publish(neutralStickData())
+  }
+
+  function getAxisValue (negativeKey: KeyCode, positiveKey: KeyCode): number {
+    const negative = pressedKeys.has(negativeKey)
+    const positive = pressedKeys.has(positiveKey)
+    if (negative === positive) return STICK_CENTER
+    return STICK_CENTER + (negative ? -STICK_KEY_OFFSET : STICK_KEY_OFFSET)
+  }
+
+  function getStickData (): StickControlProtocol {
+    return {
+      roll: getAxisValue(KeyCode.KEY_A, KeyCode.KEY_D),
+      pitch: getAxisValue(KeyCode.KEY_S, KeyCode.KEY_W),
+      throttle: getAxisValue(KeyCode.ARROW_DOWN, KeyCode.ARROW_UP),
+      yaw: getAxisValue(KeyCode.KEY_Q, KeyCode.KEY_E),
+    }
   }
 
   function handleKeyup (keyCode: KeyCode) {
-    if (!deviceTopicInfo.pubTopic) {
+    if (!canControl()) {
       message.error('请确保已经建立DRC链路')
       return
     }
-    const SPEED = 5 //  check
-    const HEIGHT = 5 //  check
-    const W_SPEED = 20 // 机头角速度
-    seq = 0
-    switch (keyCode) {
-      case 'KeyA':
-        if (activeCodeKey.value === keyCode) return
-        handlePublish({ y: -SPEED })
-        activeCodeKey.value = keyCode
-        break
-      case 'KeyW':
-        if (activeCodeKey.value === keyCode) return
-        handlePublish({ x: SPEED })
-        activeCodeKey.value = keyCode
-        break
-      case 'KeyS':
-        if (activeCodeKey.value === keyCode) return
-        handlePublish({ x: -SPEED })
-        activeCodeKey.value = keyCode
-        break
-      case 'KeyD':
-        if (activeCodeKey.value === keyCode) return
-        handlePublish({ y: SPEED })
-        activeCodeKey.value = keyCode
-        break
-      case 'ArrowUp':
-        if (activeCodeKey.value === keyCode) return
-        handlePublish({ h: HEIGHT })
-        activeCodeKey.value = keyCode
-        break
-      case 'ArrowDown':
-        if (activeCodeKey.value === keyCode) return
-        handlePublish({ h: -HEIGHT })
-        activeCodeKey.value = keyCode
-        break
-      case 'KeyQ':
-        if (activeCodeKey.value === keyCode) return
-        handlePublish({ w: -W_SPEED })
-        activeCodeKey.value = keyCode
-        break
-      case 'KeyE':
-        if (activeCodeKey.value === keyCode) return
-        handlePublish({ w: W_SPEED })
-        activeCodeKey.value = keyCode
-        break
-      default:
-        break
+    if (pressedKeys.has(keyCode) || !Object.values(KeyCode).includes(keyCode)) return
+    pressedKeys.add(keyCode)
+    activeCodeKey.value = keyCode
+    if (publishInterval === undefined) {
+      publishInterval = setInterval(() => {
+        if (canControl()) publish(getStickData())
+        else stopPublishing()
+      }, PUBLISH_INTERVAL)
     }
   }
 
-  function handleClearInterval () {
-    clearInterval(myInterval)
-    myInterval = undefined
-  }
-
   function resetControlState () {
-    activeCodeKey.value = null
-    seq = 0
-    handleClearInterval()
+    stopPublishing()
   }
 
-  function onKeyup () {
-    resetControlState()
+  function onKeyup (e: KeyboardEvent) {
+    const keyCode = e.code as KeyCode
+    if (!pressedKeys.delete(keyCode)) return
+    if (pressedKeys.size === 0) {
+      resetControlState()
+    } else if (activeCodeKey.value === keyCode) {
+      activeCodeKey.value = Array.from(pressedKeys).pop() ?? null
+    }
   }
 
   function onKeydown (e: KeyboardEvent) {
+    if (e.defaultPrevented || e.repeat || e.altKey || e.ctrlKey || e.metaKey ||
+      (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest('input, textarea, select')))) return
     handleKeyup(e.code as KeyCode)
   }
 
   function startKeyboardManualControl () {
+    if (listenersActive) return
     window.addEventListener('keydown', onKeydown)
     window.addEventListener('keyup', onKeyup)
+    window.addEventListener('blur', resetControlState)
+    window.addEventListener('mouseup', resetControlState, true)
+    listenersActive = true
   }
 
   function closeKeyboardManualControl () {
-    resetControlState()
+    if (!listenersActive) return
     window.removeEventListener('keydown', onKeydown)
     window.removeEventListener('keyup', onKeyup)
+    window.removeEventListener('blur', resetControlState)
+    window.removeEventListener('mouseup', resetControlState, true)
+    listenersActive = false
   }
 
-  watch(() => isCurrentFlightController.value, (val) => {
-    if (val && deviceTopicInfo.pubTopic) {
+  watch(
+    [isCurrentFlightController, () => deviceTopicInfo.pubTopic, () => deviceTopicInfo.subTopic, () => mqttHooks.mqttState.value],
+    ([, pubTopic, subTopic, client], [, previousPubTopic, previousSubTopic, previousClient]) => {
+      if (pubTopic !== previousPubTopic || client !== previousClient) {
+        stopPublishing(false)
+        seq = 1
+      } else if (subTopic !== previousSubTopic) {
+        stopPublishing()
+      }
+      if (!canControl()) {
+        stopPublishing()
+        closeKeyboardManualControl()
+        return
+      }
       startKeyboardManualControl()
-    } else {
-      closeKeyboardManualControl()
-    }
-  }, { immediate: true })
+    },
+    // The callers assign both topics synchronously; check the pair after those writes.
+    { immediate: true, flush: 'pre' }
+  )
 
   onUnmounted(() => {
+    resetControlState()
     closeKeyboardManualControl()
   })
 
-  function handleEmergencyStop () {
+  function publishWithoutData (method: DRC_METHOD) {
+    stopPublishing(false)
     if (!deviceTopicInfo.pubTopic) {
       message.error('请确保已经建立DRC链路')
       return
     }
-    const body = {
-      method: DRC_METHOD.DRONE_EMERGENCY_STOP,
-      data: {}
-    }
-    resetControlState()
-    window.console.log('handleEmergencyStop>>>>', deviceTopicInfo.pubTopic, body)
-    mqttHooks?.publishMqtt(deviceTopicInfo.pubTopic, body, { qos: 1 })
+    mqttHooks.publishMqtt(deviceTopicInfo.pubTopic, { method, seq: seq++, data: {} }, { qos: 1 })
   }
+
+  const handleEmergencyStop = () => publishWithoutData(DRC_METHOD.DRONE_EMERGENCY_STOP)
+  const handleEmergencyLanding = () => publishWithoutData(DRC_METHOD.DRC_EMERGENCY_LANDING)
+  const handleForceLanding = () => publishWithoutData(DRC_METHOD.DRC_FORCE_LANDING)
+  const handleCancelLanding = handleEmergencyStop
 
   return {
     activeCodeKey,
     handleKeyup,
     handleEmergencyStop,
+    handleEmergencyLanding,
+    handleForceLanding,
+    handleCancelLanding,
     resetControlState,
   }
 }

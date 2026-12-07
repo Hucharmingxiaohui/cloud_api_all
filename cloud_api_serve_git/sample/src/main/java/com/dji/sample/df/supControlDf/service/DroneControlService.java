@@ -22,6 +22,8 @@ public interface DroneControlService {
     String droneEmergencyStop(String sn);
     //自动降落,有障碍物会暂停
     String drcEmergencyLanding(String sn);
+    String drcForceLanding(String sn);
+    String drcCancelLanding(String sn);
     //获取负载控制权
     String payload_authority_grab(String sn);
     //负载控制

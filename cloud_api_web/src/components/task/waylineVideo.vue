@@ -1,6 +1,7 @@
 <template>
     <div class="container">
-        <div class="main-box">
+        <div v-if="!dockMatches" role="alert">当前选中的机巢与任务不一致，请返回计划重新打开控制台。</div>
+        <div v-else class="main-box">
             <!-- 左侧区域，分为两部分：视频流和地图 -->
             <div class="box-left">
                 <div class="nav">
@@ -38,21 +39,24 @@
                 </div>
 
                 <div class="uav-video">
-                    <LivestreamOthers v-if="droneVideoSn" :key="droneVideoSn" :sn="droneVideoSn"  :deviceInfo="deviceInfo"></LivestreamOthers>
+                    <LivestreamOthers v-if="droneVideoSn" ref="droneLivestream" :key="droneVideoSn" :sn="droneVideoSn"  :deviceInfo="deviceInfo"></LivestreamOthers>
                 </div>
 
-                <div class="task-name" style="display: flex; flex-direction: row;">
-                    <div style="width: 30%; margin:15px; display: flex;flex-direction: column;">
+                <div class="task-name">
+                    <div class="task-meta">
                         <span style="color: aliceblue; font-size: 14px; font-weight: 500;">任务名称</span>
                         <span style="color:aliceblue; font-size: 14px;"> {{ taskInfo.job_name ? taskInfo.job_name : '---' }}</span>
                     </div>
-                    <div style="width: 30%; margin:15px; display: flex;flex-direction: column;">
+                    <div class="task-meta">
                         <span style="color: aliceblue; font-size: 14px; font-weight: 500;">执行时间</span>
                         <span style="color:aliceblue; font-size: 14px;">{{ taskInfo.execute_time  ? taskInfo.execute_time : '---' }}</span>
                     </div>
-                    <div style="width: 30%; margin:15px; display: flex;flex-direction: column;">
+                    <div class="task-meta task-route-meta">
                         <span style="color: aliceblue; font-size: 14px; font-weight: 500;">航线名称</span>
-                        <span style="color:aliceblue; font-size: 14px;">{{ taskInfo.file_name  ?  taskInfo.file_name : '---' }}</span>
+                        <div class="task-route-value">
+                            <span>{{ taskInfo.file_name  ?  taskInfo.file_name : '---' }}</span>
+                            <button v-if="actionLabel" type="button" class="task-action" :disabled="changing" @click="changeTask">{{ changing ? '处理中' : actionLabel }}</button>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -75,7 +79,7 @@
                 <div style="height: calc(100vh - 210px); overflow-y: auto;">
                 <div class="upper-part" v-if="activeRightTab === 'status'">
                     <deviceState :deviceInfo="deviceInfo" :droneSn="droneVideoSn" />
-                    <droneControlPanel :sn="osdVisible.gateway_sn" :deviceInfo="deviceInfo" :payloads="osdVisible.payloads" />
+                    <droneControlPanel :sn="osdVisible.gateway_sn" :deviceInfo="deviceInfo" :payloads="osdVisible.payloads" :switch-live-lens="switchDroneLiveLens" />
 
                 </div>
 
@@ -93,8 +97,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive, watch, onMounted, defineAsyncComponent } from 'vue'
-import { getNowTaskApi, getWaylineJobs } from '/@/api/wayline'
+import { ref, computed, reactive, watch, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { TaskStatus } from '/@/types/task'
+import { getNowTaskApi, getWaylineJobs, updateTaskStatus, UpdateTaskStatus } from '/@/api/wayline'
+import type { Task } from '/@/api/wayline'
 import { useMyStore } from '/@/store'
 import { selectControlOsd } from '/@/store/osd'
 import { useTaskWsEvent } from '/@/components/task/use-task-ws-event'
@@ -112,9 +119,8 @@ import deviceState from '/@/components/devices/drone_control/device_state.vue'
 import droneSetting from '/@/components/devices/drone_control/dock-setting.vue'
 import DockControlPanel from '/@/components/devices/drone_control/dock-control.vue'
 import OutdoorRenderer from '/@/components/cloudRenderer/OutdoorRenderer.vue'
-import { isCloudRendererEnabled } from '/@/components/cloudRenderer/cloudRendererConfig'
 
-const cloudRendererEnabled = computed(isCloudRendererEnabled)
+const cloudRendererEnabled = computed(() => false)
 const isFlatMap = ref(!cloudRendererEnabled.value) // 是否二维地图
 watch(cloudRendererEnabled, enabled => { if (!enabled) isFlatMap.value = true })
 const isMounted = ref(false) // 是否已经完成初始化
@@ -166,6 +172,11 @@ const osdVisible = computed(() => {
 })
 const dockVideoSn = computed(() => osdVisible.value.gateway_sn || deviceInfo.gateway?.sn || deviceInfo.dock?.sn || osdVisible.value.sn)
 const droneVideoSn = computed(() => deviceInfo.dock?.basic_osd?.sub_device?.device_sn || deviceInfo.device?.device_sn || (!osdVisible.value.is_dock ? osdVisible.value.sn : ''))
+const droneLivestream = ref<InstanceType<typeof LivestreamOthers> | null>(null)
+async function switchDroneLiveLens (payloadIndex: string, lens: string) {
+  if (!droneLivestream.value) throw new Error('无人机直播未开启')
+  await droneLivestream.value.switchLiveLens(lens, payloadIndex)
+}
 const taskInfo = reactive({
   file_id: '',
   job_name: '',
@@ -174,9 +185,37 @@ const taskInfo = reactive({
   waylineId: ''
 
 })
-const plansData = reactive({
-  data: []
+const plansData = reactive({ data: [] as Task[] })
+const scoped = computed(() => route.query.dock_sn !== undefined || route.query.job_id !== undefined)
+const dockMatches = computed(() => !scoped.value || (!!route.query.dock_sn && route.query.dock_sn === osdVisible.value.gateway_sn))
+const selectedTask = computed(() => {
+  if (!dockMatches.value) return undefined
+  const candidates = plansData.data.filter(task => task.dock_sn === osdVisible.value.gateway_sn && !task.transfer_history)
+  if (route.query.job_id) return candidates.find(task => task.job_id === route.query.job_id)
+  const active = candidates.filter(task => [TaskStatus.Carrying, TaskStatus.Paused].includes(task.status))
+  return active.length === 1 ? active[0] : undefined
 })
+const actionLabel = computed(() => selectedTask.value?.status === TaskStatus.Carrying ? '暂停航线' : selectedTask.value?.status === TaskStatus.Paused ? '继续航线' : '')
+const changing = ref(false)
+let requestVersion = 0
+let refreshTimer: ReturnType<typeof setTimeout>
+let disposed = false
+async function changeTask () {
+  const task = selectedTask.value; const label = actionLabel.value
+  if (!task || !label || changing.value) return
+  changing.value = true
+  try {
+    try { await ElMessageBox.confirm(`确定要对“${task.job_name}”${label}吗？`, label) } catch { return }
+    await getPlans()
+    if (disposed || selectedTask.value?.job_id !== task.job_id || actionLabel.value !== label) { if (!disposed) ElMessage.warning('任务状态已变化，请核对后再操作'); return }
+    const result = await updateTaskStatus(workspaceId.value, { job_id: task.job_id, status: task.status === TaskStatus.Carrying ? UpdateTaskStatus.Suspend : UpdateTaskStatus.Resume })
+    if (!disposed) result.code === 0 ? ElMessage.success(`${label}指令已提交`) : ElMessage.error(result.message || `${label}失败`)
+  } catch { if (!disposed) ElMessage.error('操作结果未确认，请核对任务状态') } finally { if (!disposed) await getPlans(); changing.value = false }
+}
+function displayTask (task?: Task) {
+  taskInfo.execute_time = task?.begin_time || ''; taskInfo.job_name = task?.job_name || ''; taskInfo.file_name = task?.file_name || ''; taskInfo.waylineId = task?.file_id || ''
+  if (task) store.commit('SET_SELECT_WAYLINE_INFO', task.file_id)
+}
 
 // 获取当前的任务信息
 useTaskWsEvent({
@@ -185,24 +224,25 @@ useTaskWsEvent({
 // 设备任务执行进度更新
 function onTaskProgressWs (data) {
   const { bid, output } = data
-  if (output) {
+  if (output && !scoped.value) {
     const { status, progress } = output || {}
     const taskItem = plansData.data.find(task => task.job_id === bid)
-    taskInfo.execute_time = taskItem.begin_time
-    taskInfo.job_name = taskItem.job_name
-    taskInfo.file_name = taskItem.file_name
-    taskInfo.waylineId = taskItem.file_id
-    store.commit('SET_SELECT_WAYLINE_INFO', taskInfo.waylineId)
+    if (taskItem) displayTask(taskItem)
   }
 }
 
-function getPlans () {
-  getWaylineJobs(workspaceId.value, { ...body, name: '', taskType: '' }).then(res => {
-    if (res.code !== 0) {
-      return
+async function getPlans () {
+  const version = ++requestVersion
+  clearTimeout(refreshTimer)
+  try {
+    const res = await getWaylineJobs(workspaceId.value, { ...body, dockSn: osdVisible.value.gateway_sn || (scoped.value ? route.query.dock_sn : '') })
+    if (version === requestVersion) plansData.data = res.code === 0 ? res.data.list : []
+  } catch { if (version === requestVersion) plansData.data = [] } finally {
+    if (version === requestVersion) {
+      displayTask(selectedTask.value)
+      refreshTimer = setTimeout(getPlans, 5000)
     }
-    plansData.data = res.data.list
-  })
+  }
 }
 async function getNowTask () {
   try {
@@ -239,6 +279,7 @@ onMounted(() => {
 
   getPlans()
 })
+onBeforeUnmount(() => { disposed = true; requestVersion++; clearTimeout(refreshTimer) })
 // 左侧视频流切换标签
 const activeTab = ref('load') // 默认选中负载直播标签
 
@@ -550,11 +591,46 @@ function switchRightTab (tab) {
     margin: 0 10px 10px 10px;
     height: 140px;
     width: calc(100% - 20px);
-    // display: flex;
-    // justify-content: center;
-    // align-items: center;
+    display: flex;
+    align-items: center;
+    gap: 8px;
     border: 1px solid #0056b3;
 }
+
+.task-meta {
+    min-width: 0;
+    flex: 1 1 0;
+    margin: 15px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow: hidden;
+}
+
+.task-meta span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.task-route-meta { flex: 1.35 1 0; }
+.task-route-value { min-width: 0; display: flex; align-items: center; gap: 10px; }
+.task-route-value > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-action {
+    flex: 0 0 auto;
+    min-width: 104px;
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid #719fff;
+    border-radius: 4px;
+    background: rgba(59, 116, 255, 0.15);
+    box-shadow: inset 0 0 15px 1px rgba(34, 135, 255, 0.5);
+    color: #fff;
+    font-size: 14px;
+    cursor: pointer;
+}
+.task-action:hover:not(:disabled) { background: skyblue; }
+.task-action:disabled { cursor: not-allowed; opacity: .65; }
 
 .task-name h3 {
     font-size: 18px;

@@ -165,7 +165,7 @@ public class DrcServiceImpl implements IDrcService {
         TopicServicesResponse<ServicesReplyData> reply = abstractControlService.drcModeEnter(
                 SDKManager.getDeviceSDK(param.getDockSn()),
                 new DrcModeEnterRequest()
-                        .setMqttBroker(MqttPropertyConfiguration.getMqttBrokerWithDrc(param.getDockSn() + "-" + System.currentTimeMillis(), param.getDockSn(),
+                        .setMqttBroker(MqttPropertyConfiguration.getDockDrcBroker(param.getDockSn() + "-" + System.currentTimeMillis(), param.getDockSn(),
                                 RedisConst.DRC_MODE_ALIVE_SECOND.longValue(),
                                 Map.of(MapKeyConst.ACL, objectMapper.convertValue(JwtAclDTO.builder()
                                         .pub(List.of(subTopic))
@@ -200,7 +200,7 @@ public class DrcServiceImpl implements IDrcService {
         TopicServicesResponse<ServicesReplyData> reply = abstractControlService.drcModeEnter(
                 SDKManager.getDeviceSDK(param.getDockSn()),
                 new DrcModeEnterRequest()
-                        .setMqttBroker(MqttPropertyConfiguration.getMqttBrokerWithDrc(param.getDockSn() + "-speaker-" + System.currentTimeMillis(), param.getDockSn(),
+                        .setMqttBroker(MqttPropertyConfiguration.getDockDrcBroker(param.getDockSn() + "-speaker-" + System.currentTimeMillis(), param.getDockSn(),
                                 RedisConst.DRC_MODE_ALIVE_SECOND.longValue(),
                                 Map.of(MapKeyConst.ACL, objectMapper.convertValue(JwtAclDTO.builder()
                                         .pub(List.of(subTopic))

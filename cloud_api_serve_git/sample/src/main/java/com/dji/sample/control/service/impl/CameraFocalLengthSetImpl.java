@@ -32,10 +32,9 @@ public class CameraFocalLengthSetImpl extends PayloadCommandsHandler {
         }
         switch (param.getCameraType()) {
             case IR:
-                return Objects.nonNull(osdCamera.getIrZoomFactor())
-                        && param.getZoomFactor().intValue() != osdCamera.getIrZoomFactor();
+                return param.getZoomFactor().doubleValue() >= 2 && param.getZoomFactor().doubleValue() <= 20;
             case ZOOM:
-                return param.getZoomFactor().intValue() != osdCamera.getZoomFactor();
+                return param.getZoomFactor().doubleValue() >= 2 && param.getZoomFactor().doubleValue() <= 200;
         }
         return false;
     }

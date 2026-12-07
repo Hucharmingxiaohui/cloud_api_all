@@ -51,4 +51,10 @@ public class DronePayloadParam {
     private Double y;
 
     private GimbalResetModeEnum resetMode;
+
+    private Double latitude;
+
+    private Double longitude;
+
+    private Double height;
 }

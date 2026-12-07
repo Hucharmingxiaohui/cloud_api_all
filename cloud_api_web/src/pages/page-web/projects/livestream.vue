@@ -15,7 +15,7 @@
       <div class="box-right">
         <div v-if="cloudRendererEnabled" title="地图切换" class="map-switch" @click="isFlatMap = !isFlatMap"><el-icon><Switch /></el-icon></div>
         <div style="width: 100%; height: 100%; border: 2px solid white; position: relative;">
-          <TwoDModel v-if="isFlatMap && isMounted" />
+          <TwoDModel v-if="isFlatMap && isMounted" :construction-mode="constructionMode" />
           <OutdoorRenderer v-if="cloudRendererEnabled && !isFlatMap && isMounted" />
           <!-- 三维模式下的设备详情弹窗（二维模式由地图组件内部弹窗渲染，避免重复） -->
           <div class="osd-panel fz12" v-if="!isFlatMap && osdVisible && osdVisible.visible">
@@ -236,7 +236,8 @@ const showDockLive = ref<boolean>(false)
 const router = useRouter()
 let workspaceId = localStorage.getItem(ELocalStorageKey.WorkspaceId)!
 const userId = ref(localStorage.getItem(ELocalStorageKey.UserId)!)
-const cloudRendererEnabled = computed(isCloudRendererEnabled)
+const constructionMode = true
+const cloudRendererEnabled = computed(() => !constructionMode && isCloudRendererEnabled())
 const isFlatMap = ref(!cloudRendererEnabled.value) // 是否二维地图
 watch(cloudRendererEnabled, enabled => { if (!enabled) isFlatMap.value = true })
 const isMounted = ref(false) // 是否已经完成初始化

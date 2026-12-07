@@ -53,11 +53,6 @@ export async function postDrcEnter (body: DrcEnterBody): Promise<IWorkspaceRespo
   return resp.data
 }
 
-export async function postDrcEnterOnly (body: DrcEnterBody): Promise<IWorkspaceResponse<DrcEnterResp>> {
-  const resp = await request.post(`${DRC_API_PREFIX}/workspaces/${getWorkspaceId()}/drc/enter-only`, body)
-  return resp.data
-}
-
 // 进入喊话器 DRC 链路：仅用于 AS1/负载消息，不申请飞行控制权
 export async function postSpeakerDrcEnter (body: DrcEnterBody): Promise<IWorkspaceResponse<DrcEnterResp>> {
   const resp = await request.post(`${DRC_API_PREFIX}/workspaces/${getWorkspaceId()}/drc/speaker/enter`, body)

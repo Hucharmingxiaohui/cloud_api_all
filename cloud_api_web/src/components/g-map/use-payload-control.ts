@@ -1,17 +1,31 @@
 import { message } from 'ant-design-vue'
 import {
   postPayloadAuth,
-  postPayloadCommands,
+  postPayloadCommands as sendPayloadCommands,
   PayloadCommandsEnum,
+  PostPayloadCommandsBody,
   PostCameraModeBody,
   PostCameraFocalLengthBody,
   PostGimbalResetBody,
   PostCameraAimBody,
   PostCameraLookAtBody,
+  PostCameraScreenDragBody,
 } from '/@/api/drone-control/payload'
 import { ControlSource } from '/@/types/device'
 
 export function usePayloadControl () {
+  async function postPayloadCommands (sn: string, body: PostPayloadCommandsBody) {
+    if (!body.data.payload_index) {
+      message.error('未识别到可控制的负载，请确认设备状态已上报')
+      return { code: -1 }
+    }
+    const result = await sendPayloadCommands(sn, body)
+    if (result.code !== 0) {
+      message.error(result.message || `负载命令失败，错误码：${result.code}`)
+    }
+    return result
+  }
+
   function checkPayloadAuth (controlSource?: ControlSource) {
     if (controlSource !== ControlSource.A) {
       message.error('Get Payload Control first')
@@ -21,6 +35,10 @@ export function usePayloadControl () {
   }
 
   async function authPayload (sn: string, payloadIndx: string) {
+    if (!payloadIndx) {
+      message.error('未识别到可控制的负载，请确认设备状态已上报')
+      return false
+    }
     const { code } = await postPayloadAuth(sn, {
       payload_index: payloadIndx
     })
@@ -92,9 +110,7 @@ export function usePayloadControl () {
       cmd: PayloadCommandsEnum.CameraFocalLengthSet,
       data: data,
     })
-    if (code === 0) {
-      message.success('Zoom successfully')
-    }
+    return code === 0
   }
 
   async function cameraAim (sn: string, data: PostCameraAimBody) {
@@ -117,6 +133,14 @@ export function usePayloadControl () {
     }
   }
 
+  async function cameraScreenDrag (sn: string, data: PostCameraScreenDragBody) {
+    const result = await postPayloadCommands(sn, {
+      cmd: PayloadCommandsEnum.CameraScreenDrag,
+      data
+    })
+    return result.code === 0
+  }
+
   return {
     checkPayloadAuth,
     authPayload,
@@ -127,6 +151,7 @@ export function usePayloadControl () {
     stopCameraRecording,
     changeCameraFocalLength,
     cameraAim,
-    cameraLookAt
+    cameraLookAt,
+    cameraScreenDrag
   }
 }

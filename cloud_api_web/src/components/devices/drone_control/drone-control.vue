@@ -52,7 +52,7 @@
                         <i class="iconfont icon-qiehuanqishang"></i>
                     </div>
                     </div>
-                    <div class="center" id="id-18" @click="changeDirection(13)">
+                    <div class="center" id="id-18">
                     <div
                         @click="handleEmergencyStop"
                         class="arrow-reset"
@@ -94,7 +94,7 @@
         </svg>
         <!-- 控制按钮 -->
         <div class="btn-list">
-            <el-button class="btn" :loading="drcLoading" @click="onClickFightControl" >{{ flightController ? '释放控制权' : '申请控制权'}}</el-button>
+            <el-button class="btn flight-action" :loading="drcLoading" @click="onClickFightControl" >{{ flightController ? '释放控制权' : '申请控制权'}}</el-button>
             <DroneControlPopover
                 :visible="takeoffToPointPopoverData.visible"
                 :loading="takeoffToPointPopoverData.loading"
@@ -198,7 +198,12 @@
             </div>
         </div>
         <div class="btn-list">
-          <el-button class="btn" @click="opensettingVisible" >属性配置</el-button>
+            <el-button class="btn" @click="opensettingVisible" >属性配置</el-button>
+            <el-button class="btn" @click="handleEmergencyLanding">紧急降落</el-button>
+        </div>
+        <div class="btn-list">
+            <el-button class="btn" @click="handleForceLanding">强制降落</el-button>
+            <el-button class="btn" @click="handleCancelLanding">取消降落</el-button>
         </div>
         <div class="kv">
     <!-- <span class="label">电池电量</span>
@@ -223,8 +228,9 @@
                 <div class="sector">
                     <div class="box s1">
                     <div
-                        @mousedown="onMouseDown(KeyCode.KEY_A)"
-                        @mouseup="onMouseUp"
+                        @mousedown="onPayloadMouseDown('left')"
+                        @mouseup="onPayloadMouseUp"
+                        @mouseleave="onPayloadMouseUp"
                         class="arrow"
                         id="id-10"
                     >
@@ -233,8 +239,9 @@
                     </div>
                     <div class="box s2">
                     <div
-                        @mousedown="onMouseDown(KeyCode.KEY_W)"
-                        @mouseup="onMouseUp"
+                        @mousedown="onPayloadMouseDown('up')"
+                        @mouseup="onPayloadMouseUp"
+                        @mouseleave="onPayloadMouseUp"
                         class="arrow"
                         id="id-11"
                     >
@@ -243,8 +250,9 @@
                     </div>
                     <div class="box s3">
                     <div
-                        @mousedown="onMouseDown(KeyCode.KEY_D)"
-                        @mouseup="onMouseUp"
+                        @mousedown="onPayloadMouseDown('right')"
+                        @mouseup="onPayloadMouseUp"
+                        @mouseleave="onPayloadMouseUp"
                         class="arrow"
                         id="id-12"
                     >
@@ -253,15 +261,16 @@
                     </div>
                     <div class="box s4">
                     <div
-                        @mousedown="onMouseDown(KeyCode.KEY_S)"
-                        @mouseup="onMouseUp"
+                        @mousedown="onPayloadMouseDown('down')"
+                        @mouseup="onPayloadMouseUp"
+                        @mouseleave="onPayloadMouseUp"
                         class="arrow"
                         id="id-13"
                     >
                         <i class="iconfont icon-qiehuanqishang"></i>
                     </div>
                     </div>
-                    <div class="center" id="id-18" @click="changeDirection(13)">
+                    <div class="center" id="id-18" @click="onPayloadMouseUp">
                     <div
                         class="arrow-reset"
                         id="id-14"
@@ -318,11 +327,12 @@
                     <div>
                     <span class="form-label">相机类型:</span>
                     <a-select v-model:value="zoomFactorPopoverData.cameraType" style="width: 120px"
-                        :options="ZoomCameraTypeOptions"></a-select>
+                        :options="CameraTypeOptions"></a-select>
                     </div>
                     <div>
                     <span class="form-label">变焦倍数:</span>
-                    <a-input-number v-model:value="zoomFactorPopoverData.zoomFactor" :min="2" :max="200" />
+                    <a-input-number v-if="zoomFactorPopoverData.cameraType !== CameraType.WIDE"
+                        v-model:value="zoomFactorPopoverData.zoomFactor" :min="2" :max="200" />
                     </div>
                 </div>
             </template>
@@ -435,7 +445,7 @@
   <div class="btn-list mission-btns">
     <el-button class="btn" @click="openMissionParam">参数设置</el-button>
     <el-button class="btn" :loading="missionBusy" @click="onOneKeyTakeoff">一键起飞</el-button>
-    <el-button class="btn drc-link-btn" :loading="drcLoading" @click="onClickDrc">{{ drcConnected ? '关闭 DRC 链路' : '打开 DRC 链路' }}</el-button>
+    <el-button class="btn drc-link-btn" disabled title="请通过飞行控制或负载控制建立 DRC 链路">打开 DRC 链路</el-button>
     <el-button class="btn" :loading="missionBusy" type="danger" @click="onEndMission">结束任务</el-button>
   </div>
 
@@ -468,12 +478,13 @@ import { defineProps, reactive, ref, watch, computed, onMounted, watchEffect } f
 import { Select, message, Button } from 'ant-design-vue'
 import { PayloadInfo, DeviceInfoType, DockBasicOsd, ControlSource, DeviceOsdCamera, DrcStateEnum } from '/@/types/device'
 import { useMyStore } from '/@/store'
-import { postDrcEnter, postDrcEnterOnly, postDrcExit, postSpeakerDrcEnter, postSpeakerDrcExit } from '/@/api/drc'
+import { postDrcEnter, postDrcExit, postSpeakerDrcEnter, postSpeakerDrcExit } from '/@/api/drc'
 import { useMqtt, DeviceTopicInfo } from '/@/components/g-map/use-mqtt'
+import { useConnectMqtt } from '/@/components/g-map/use-connect-mqtt'
 import { DownOutlined, UpOutlined, LeftOutlined, RightOutlined, PauseCircleOutlined, UndoOutlined, RedoOutlined, ArrowUpOutlined, ArrowDownOutlined, CloseOutlined } from '@ant-design/icons-vue'
 import { useManualControl, KeyCode } from '/@/components/g-map/use-manual-control'
 import { usePayloadControl } from '/@/components/g-map/use-payload-control'
-import { CameraMode, CameraType, CameraTypeOptions, ZoomCameraTypeOptions, CameraListItem } from '/@/types/live-stream'
+import { CameraMode, CameraType, CameraTypeOptions, CameraListItem } from '/@/types/live-stream'
 import { useDroneControlWsEvent } from '/@/components/g-map/use-drone-control-ws-event'
 import { useDroneControlMqttEvent } from '/@/components/g-map/use-drone-control-mqtt-event'
 import {
@@ -495,7 +506,8 @@ import droneSetting from './dock-setting.vue'
 const props = defineProps<{
   sn: string,
   deviceInfo: DeviceInfoType,
-  payloads: null | PayloadInfo[]
+  payloads: null | PayloadInfo[],
+  switchLiveLens?:(payloadIndex: string, lens: string) => Promise<void>
 }>()
 
 // 电量：优先飞机 -> 兜底用 Dock 读数 -> 无则 null
@@ -654,24 +666,20 @@ const deviceTopicInfo: DeviceTopicInfo = reactive({
 })
 
 const mqttHooks = useMqtt(deviceTopicInfo)
+const { ensureConnected } = useConnectMqtt(true, true)
 
 // 飞行控制
 // const drcState = computed(() => {
 //   return store.state.deviceState?.dockInfo[props.sn]?.link_osd?.drc_state === DrcStateEnum.CONNECTED
 // })
 const flightController = ref(false)
-const drcConnected = ref(false)
 const drcLoading = ref(false)
 
-watch(() => [deviceTopicInfo.pubTopic, deviceTopicInfo.subTopic], ([pubTopic, subTopic]) => {
-  drcConnected.value = Boolean(pubTopic && subTopic)
+watch(clientId, () => {
+  flightController.value = false
+  deviceTopicInfo.subTopic = ''
+  deviceTopicInfo.pubTopic = ''
 })
-
-async function onClickDrc () {
-  if (drcLoading.value) return false
-  if (drcConnected.value) return exitDrcOnly()
-  return enterDrcOnly()
-}
 
 async function onClickFightControl () {
   if (flightController.value) {
@@ -684,16 +692,20 @@ async function onClickFightControl () {
 // 进入飞行控制
 async function enterFlightControl () {
   if (drcLoading.value) return false
-  if (!clientId.value) {
-    message.error('MQTT 临时凭证未就绪，请刷新页面或确认 /drc/connect 成功')
-    return false
-  }
   drcLoading.value = true
   try {
+    const dockSn = props.sn
+    const sessionId = await ensureConnected()
+    if (props.sn !== dockSn) return false
+    if (!sessionId) {
+      message.error('DRC MQTT 未连接，请检查本地连接后重试')
+      return false
+    }
     const { code, data, message: msg } = await postDrcEnter({
-      client_id: clientId.value,
-      dock_sn: props.sn,
+      client_id: sessionId,
+      dock_sn: dockSn,
     })
+    if (clientId.value !== sessionId) return false
     if (code === 0) {
       flightController.value = true
       if (data.sub && data.sub.length > 0) {
@@ -729,6 +741,7 @@ async function exitFlightCOntrol () {
       dock_sn: props.sn,
     })
     if (code === 0) {
+      resetControlState()
       flightController.value = false
       deviceTopicInfo.subTopic = ''
       deviceTopicInfo.pubTopic = ''
@@ -745,77 +758,22 @@ async function exitFlightCOntrol () {
   }
 }
 
-async function enterDrcOnly () {
-  if (drcLoading.value) return false
-  if (!clientId.value) {
-    message.error('MQTT 临时凭证未就绪，请刷新页面或确认 /drc/connect 成功')
-    return false
-  }
-  drcLoading.value = true
-  try {
-    const { code, data, message: msg } = await postDrcEnterOnly({
-      client_id: clientId.value,
-      dock_sn: props.sn,
-    })
-    if (code === 0) {
-      drcConnected.value = true
-      if (data.sub && data.sub.length > 0) {
-        deviceTopicInfo.subTopic = data.sub[0]
-      }
-      if (data.pub && data.pub.length > 0) {
-        deviceTopicInfo.pubTopic = data.pub[0]
-      }
-      message.success('DRC 链路已打开')
-      return true
-    }
-    message.error(msg || `打开 DRC 链路失败，错误码：${code}`)
-    return false
-  } catch (error: any) {
-    message.error(error?.response?.data?.message || error?.message || '打开 DRC 链路异常')
-    return false
-  } finally {
-    drcLoading.value = false
-  }
-}
-
-async function exitDrcOnly () {
-  if (drcLoading.value) return false
-  drcLoading.value = true
-  try {
-    const { code, message: msg } = await postDrcExit({
-      client_id: clientId.value,
-      dock_sn: props.sn,
-    })
-    if (code === 0) {
-      drcConnected.value = false
-      flightController.value = false
-      deviceTopicInfo.subTopic = ''
-      deviceTopicInfo.pubTopic = ''
-      message.success('DRC 链路已关闭')
-      return true
-    }
-    message.error(msg || `关闭 DRC 链路失败，错误码：${code}`)
-    return false
-  } catch (error: any) {
-    message.error(error?.response?.data?.message || error?.message || '关闭 DRC 链路异常')
-    return false
-  } finally {
-    drcLoading.value = false
-  }
-}
-
 async function enterSpeakerDrc () {
   if (drcLoading.value) return false
-  if (!clientId.value) {
-    message.error('MQTT 临时凭证未就绪，请刷新页面或确认 /drc/connect 成功')
-    return false
-  }
   drcLoading.value = true
   try {
+    const dockSn = props.sn
+    const sessionId = await ensureConnected()
+    if (props.sn !== dockSn) return false
+    if (!sessionId) {
+      message.error('DRC MQTT 未连接，请检查本地连接后重试')
+      return false
+    }
     const { code, data, message: msg } = await postSpeakerDrcEnter({
-      client_id: clientId.value,
-      dock_sn: props.sn,
+      client_id: sessionId,
+      dock_sn: dockSn,
     })
+    if (clientId.value !== sessionId) return false
     if (code === 0) {
       if (data.sub && data.sub.length > 0) {
         deviceTopicInfo.subTopic = data.sub[0]
@@ -866,8 +824,11 @@ const { drcInfo, errorInfo } = useDroneControlMqttEvent(props.sn)
 const {
   handleKeyup,
   handleEmergencyStop,
+  handleEmergencyLanding,
+  handleForceLanding,
+  handleCancelLanding,
   resetControlState,
-} = useManualControl(deviceTopicInfo, flightController, mqttHooks)
+} = useManualControl(deviceTopicInfo, computed(() => flightController.value && !drcLoading.value && droneControlSource.value === ControlSource.A), mqttHooks)
 
 function onMouseDown (type: KeyCode) {
   handleKeyup(type)
@@ -878,20 +839,45 @@ function onMouseUp () {
 }
 
 // 负载控制
-const payloadSelectInfo = {
+const payloadSelectInfo = reactive({
   value: null as any,
   controlSource: undefined as undefined | ControlSource,
   options: [] as any,
   payloadIndex: '' as string,
   camera: undefined as undefined | DeviceOsdCamera // 当前负载osd信息
+})
+
+function getOsdPayloadIndex () {
+  return props.deviceInfo?.device?.cameras?.find(item => item.payload_index)?.payload_index || ''
+}
+
+function getPayloadIndex (payload?: { payload_index?: string }) {
+  return payload?.payload_index || getOsdPayloadIndex()
+}
+
+function getPayloadOptions (payloads?: any[] | null) {
+  if (payloads && payloads.length > 0) {
+    return payloads.map(item => ({ label: item.payload_name || item.payload_sn, value: item.payload_sn }))
+  }
+  return (props.deviceInfo?.device?.cameras || []).map(item => ({
+    label: `相机 ${item.payload_index}`,
+    value: item.payload_index,
+  }))
 }
 
 const handlePayloadChange = (value: string) => {
   const payload = props.payloads?.find(item => item.payload_sn === value)
   if (payload) {
-    payloadSelectInfo.payloadIndex = payload.payload_index || ''
+    payloadSelectInfo.payloadIndex = getPayloadIndex(payload)
     payloadSelectInfo.controlSource = payload.control_source
     payloadSelectInfo.camera = undefined
+    return
+  }
+  const camera = props.deviceInfo?.device?.cameras?.find(item => item.payload_index === value)
+  if (camera) {
+    payloadSelectInfo.payloadIndex = camera.payload_index
+    payloadSelectInfo.controlSource = payloadSelectInfo.controlSource || ControlSource.B
+    payloadSelectInfo.camera = camera
   }
 }
 
@@ -913,14 +899,19 @@ watch(() => props.payloads, (payloads) => {
   if (payloads && payloads.length > 0) {
     payloadSelectInfo.value = payloads[0].payload_sn
     payloadSelectInfo.controlSource = payloads[0].control_source || ControlSource.B
-    payloadSelectInfo.payloadIndex = payloads[0].payload_index || ''
-    payloadSelectInfo.options = payloads.map(item => ({ label: item.payload_name, value: item.payload_sn }))
+    payloadSelectInfo.payloadIndex = getPayloadIndex(payloads[0])
+    payloadSelectInfo.options = getPayloadOptions(payloads)
     payloadSelectInfo.camera = undefined
   } else {
     payloadSelectInfo.value = null
     payloadSelectInfo.controlSource = undefined
-    payloadSelectInfo.options = []
-    payloadSelectInfo.payloadIndex = ''
+    payloadSelectInfo.options = getPayloadOptions(null)
+    const firstCamera = props.deviceInfo?.device?.cameras?.[0]
+    if (firstCamera) {
+      payloadSelectInfo.value = firstCamera.payload_index
+      payloadSelectInfo.payloadIndex = firstCamera.payload_index
+      payloadSelectInfo.controlSource = ControlSource.B
+    }
     payloadSelectInfo.camera = undefined
   }
 }, {
@@ -929,7 +920,19 @@ watch(() => props.payloads, (payloads) => {
 })
 watch(() => props.deviceInfo.device, (droneOsd) => {
   if (droneOsd && droneOsd.cameras) {
+    if (!payloadSelectInfo.payloadIndex) {
+      payloadSelectInfo.payloadIndex = getOsdPayloadIndex()
+    }
     payloadSelectInfo.camera = droneOsd.cameras.find(item => item.payload_index === payloadSelectInfo.payloadIndex)
+    if ((!props.payloads || props.payloads.length === 0) && payloadSelectInfo.options.length === 0) {
+      payloadSelectInfo.options = getPayloadOptions(null)
+      const firstCamera = droneOsd.cameras[0]
+      if (firstCamera) {
+        payloadSelectInfo.value = firstCamera.payload_index
+        payloadSelectInfo.payloadIndex = firstCamera.payload_index
+        payloadSelectInfo.controlSource = payloadSelectInfo.controlSource || ControlSource.B
+      }
+    }
   } else {
     payloadSelectInfo.camera = undefined
   }
@@ -939,7 +942,7 @@ watch(() => props.deviceInfo.device, (droneOsd) => {
 })
 
 // ws 消息通知
-const { droneControlSource, payloadControlSource } = useDroneControlWsEvent(props.sn, payloadSelectInfo.value)
+const { droneControlSource, payloadControlSource } = useDroneControlWsEvent(props.sn, computed(() => payloadSelectInfo.value))
 watch(() => payloadControlSource, (controlSource) => {
   payloadSelectInfo.controlSource = controlSource.value
 }, {
@@ -957,7 +960,37 @@ const {
   changeCameraFocalLength,
   cameraAim,
   cameraLookAt, // NEW
+  cameraScreenDrag,
 } = usePayloadControl()
+
+const payloadDragSpeed = 10
+let payloadDragActive = false
+
+async function sendPayloadDrag (pitchSpeed: number, yawSpeed: number) {
+  if (pitchSpeed === 0 && yawSpeed === 0 && !payloadDragActive) return
+  if (!checkPayloadAuth(payloadSelectInfo.controlSource)) return
+  await cameraScreenDrag(props.sn, {
+    payload_index: payloadSelectInfo.payloadIndex,
+    locked: false,
+    pitch_speed: pitchSpeed,
+    yaw_speed: yawSpeed,
+  })
+}
+
+function onPayloadMouseDown (direction: 'left' | 'up' | 'right' | 'down') {
+  payloadDragActive = true
+  const speed = payloadDragSpeed
+  if (direction === 'left') { sendPayloadDrag(0, -speed); return }
+  if (direction === 'up') { sendPayloadDrag(speed, 0); return }
+  if (direction === 'right') { sendPayloadDrag(0, speed); return }
+  sendPayloadDrag(-speed, 0)
+}
+
+function onPayloadMouseUp () {
+  if (!payloadDragActive) return
+  sendPayloadDrag(0, 0)
+  payloadDragActive = false
+}
 
 async function onAuthPayload () {
   if (!payloadSelectInfo.payloadIndex) {
@@ -1050,18 +1083,28 @@ function onShowZoomFactorPopover () {
 
 async function onZoomFactorConfirm (confirm: boolean) {
   if (confirm) {
-    if (!zoomFactorPopoverData.zoomFactor || zoomFactorPopoverData.cameraType === null) {
-      message.error('Please input Zoom Factor')
+    const lens = zoomFactorPopoverData.cameraType
+    if (lens === null || (lens !== CameraType.WIDE && !zoomFactorPopoverData.zoomFactor)) {
+      message.error(lens === CameraType.WIDE ? '请选择镜头类型' : '请输入变焦倍数')
       return
     }
     zoomFactorPopoverData.loading = true
     try {
-      await changeCameraFocalLength(props.sn, {
-        payload_index: payloadSelectInfo.payloadIndex,
-        camera_type: zoomFactorPopoverData.cameraType,
-        zoom_factor: zoomFactorPopoverData.zoomFactor
-      })
-    } catch (err) {
+      if (!props.switchLiveLens) throw new Error('当前页面未连接无人机直播')
+      if (lens !== CameraType.WIDE) {
+        const result = await changeCameraFocalLength(props.sn, {
+          payload_index: payloadSelectInfo.payloadIndex,
+          camera_type: lens,
+          zoom_factor: zoomFactorPopoverData.zoomFactor
+        })
+        if (!result) return
+      }
+      await props.switchLiveLens(payloadSelectInfo.payloadIndex, lens)
+      message.success(lens === CameraType.WIDE ? '已切换广角直播' : '已切换变焦直播')
+    } catch (err: any) {
+      message.error(err?.message || '直播镜头切换失败')
+    } finally {
+      zoomFactorPopoverData.loading = false
     }
   }
   zoomFactorPopoverData.visible = false
@@ -1194,10 +1237,10 @@ async function onCameraLookAtConfirm (confirm: boolean) {
   }
 }
 
-watch(() => errorInfo, (errorInfo) => {
-  if (errorInfo.value) {
-    message.error(errorInfo.value)
-    console.error(errorInfo.value)
+watch(errorInfo, (error) => {
+  if (error) {
+    message.error(error)
+    console.error(error)
     errorInfo.value = ''
   }
 }, {
@@ -1307,7 +1350,7 @@ async function onOneKeyTakeoff () {
   missionState.value = 'takingOff'
   try {
     console.info(`[一键起飞] 机巢=${props.sn}，目标悬停椭球高=${dockHeight}+10=${targetHeight}米（WGS84，相对机巢10米，非离地高度），安全起飞高度=25米，指点飞行高度=25米（均相对机场起飞点）`)
-    const accepted = await takeoffToPoint(props.sn, {
+    await takeoffToPoint(props.sn, {
       target_latitude: home.lat,
       target_longitude: home.lng,
       target_height: targetHeight,
@@ -1321,10 +1364,6 @@ async function onOneKeyTakeoff () {
       commander_flight_mode: ECommanderFlightMode.SETTING,
       commander_flight_height: 25,
     })
-    if (!accepted) {
-      missionState.value = 'idle'
-      return
-    }
     message.success('已起飞并前往机巢上空悬停')
     missionState.value = 'hovering'
   } catch (e) {
@@ -1599,6 +1638,7 @@ watchEffect(async () => {
 
 }
 // 控制遥控器按钮
+.btn.flight-action { width: 100%; max-width: 104px; height: 36px; padding: 0 6px; font-size: 14px; }
 .sector {
   box-sizing: content-box;
   position: relative;

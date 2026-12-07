@@ -1,5 +1,5 @@
 import { message, notification } from 'ant-design-vue'
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { ref, onMounted, onBeforeUnmount, unref, type MaybeRef } from 'vue'
 import EventBus from '/@/event-bus/'
 import { EBizCode } from '/@/types'
 import { ControlSource } from '/@/types/device'
@@ -8,7 +8,7 @@ import { ControlSourceChangeType, ControlSourceChangeInfo, FlyToPointMessage, Ta
 export interface UseDroneControlWsEventParams {
 }
 
-export function useDroneControlWsEvent (sn: string, payloadSn: string, funcs?: UseDroneControlWsEventParams) {
+export function useDroneControlWsEvent (sn: string, payloadSn: MaybeRef<string | null>, funcs?: UseDroneControlWsEventParams) {
   const droneControlSource = ref(ControlSource.A)
   const payloadControlSource = ref(ControlSource.B)
   function onControlSourceChange (data: ControlSourceChangeInfo) {
@@ -17,7 +17,7 @@ export function useDroneControlWsEvent (sn: string, payloadSn: string, funcs?: U
       message.info(`Flight control is changed to ${droneControlSource.value}`)
       return
     }
-    if (data.type === ControlSourceChangeType.Payload && data.sn === payloadSn) {
+    if (data.type === ControlSourceChangeType.Payload && data.sn === unref(payloadSn)) {
       payloadControlSource.value = data.control_source
       message.info(`Payload control is changed to ${payloadControlSource.value}.`)
     }

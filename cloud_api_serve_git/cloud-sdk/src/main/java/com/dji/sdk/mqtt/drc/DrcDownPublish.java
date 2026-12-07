@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 
 import javax.annotation.Resource;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * @author sean
@@ -19,6 +20,7 @@ public class DrcDownPublish {
     private MqttGatewayPublish gatewayPublish;
 
     public static final int DEFAULT_PUBLISH_COUNT = 5;
+    private final AtomicLong sequence = new AtomicLong(0);
 
     public void publish(String sn, String method) {
         this.publish(sn, method, null);
@@ -29,12 +31,26 @@ public class DrcDownPublish {
     }
 
     public void publish(String sn, String method, Object data, int publishCount) {
-        String topic = TopicConst.THING_MODEL_PRE + TopicConst.PRODUCT + Objects.requireNonNull(sn) + TopicConst.DRC + TopicConst.DOWN;
-        gatewayPublish.publish(topic,
+        gatewayPublish.publish(topic(sn),
                 new TopicDrcRequest<>()
                         .setMethod(method)
-                        .setData(Objects.requireNonNullElse(data, "")),
+                        .setData(Objects.requireNonNullElse(data, java.util.Collections.emptyMap())),
                 publishCount);
+    }
+
+    public void publishWithSequence(String sn, String method, Long seq, Object data) {
+        gatewayPublish.publish(topic(sn), new TopicDrcRequest<>()
+                .setSeq(Objects.requireNonNull(seq))
+                .setMethod(method)
+                .setData(Objects.requireNonNullElse(data, java.util.Collections.emptyMap())));
+    }
+
+    public void publishWithSequence(String sn, String method) {
+        publishWithSequence(sn, method, sequence.incrementAndGet(), java.util.Collections.emptyMap());
+    }
+
+    private String topic(String sn) {
+        return TopicConst.THING_MODEL_PRE + TopicConst.PRODUCT + Objects.requireNonNull(sn) + TopicConst.DRC + TopicConst.DOWN;
     }
 
 }

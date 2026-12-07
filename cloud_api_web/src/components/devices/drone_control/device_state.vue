@@ -127,7 +127,6 @@ import {
 } from '@ant-design/icons-vue'
 // import DockControlPanel from '/@/components/g-map/DockControlPanel.vue'
 import { useDockControl } from '/@/components/g-map/use-dock-control'
-import { useConnectMqtt } from '/@/components/g-map/use-connect-mqtt'
 import dockControlPanel from './dock-control.vue'
 import droneControlPanel from './drone-control.vue'
 import pilotControlPanel from './pilot-control.vue'
@@ -220,7 +219,8 @@ const {
 } = useDockControl()
 
 // 连接或断开drc
-useConnectMqtt()
+// The remote-debug console intentionally hides the map OSD window, but still
+// needs the shared DRC MQTT connection for flight and speaker control.
 </script >
 
 <style lang="scss" scoped>
