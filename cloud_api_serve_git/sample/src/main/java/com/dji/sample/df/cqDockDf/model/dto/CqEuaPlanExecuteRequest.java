@@ -8,4 +8,7 @@ import lombok.Data;
 public class CqEuaPlanExecuteRequest {
     @JsonAlias({"plan_id", "id"})
     private Long planId;
+
+    @JsonAlias({"execution_id"})
+    private Long executionId;
 }

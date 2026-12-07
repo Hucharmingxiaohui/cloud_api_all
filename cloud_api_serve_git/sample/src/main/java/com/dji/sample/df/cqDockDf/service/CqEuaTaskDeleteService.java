@@ -25,10 +25,12 @@ import java.util.concurrent.locks.Lock;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-/** 仅清理平台执行的本地数据，不调用下级停止或删除接口。 */
+/** 仅清理执行的本地数据，不调用下级停止或删除接口。 */
 @Slf4j
 @Service
 public class CqEuaTaskDeleteService {
+    @javax.annotation.Resource
+    private com.dji.sample.df.centerOrdinary.dao.CenterOrdinaryTaskMapper centerTasks;
     private final CqDockTaskRecordMapper records;
     private final CqDockTaskPictureMapper pictures;
     private final CqEuaPlanMapper plans;
@@ -54,38 +56,103 @@ public class CqEuaTaskDeleteService {
 
     public synchronized void delete(Long id, String workspace) {
         if (!StringUtils.hasText(workspace)) throw new IllegalArgumentException("请先登录工作空间");
-        CqDockTaskRecordEntity initial = requirePlatform(id, workspace);
+        CqDockTaskRecordEntity initial = requireDeletable(id, workspace);
         Lock dispatch = processing.taskLock(null, initial.getBusinessId());
         dispatch.lock();
         try {
             // 下发可能刚返回并补写了EUA任务ID，必须重新取记录再获取图片处理锁。
-            CqDockTaskRecordEntity row = requirePlatform(id, workspace);
+            CqDockTaskRecordEntity row = requireDeletable(id, workspace);
             Lock task = processing.taskLock(row.getEuaTaskId(), row.getBusinessId());
             task.lock();
             try {
                 synchronized (reports) {
                     transaction.executeWithoutResult(status -> {
-                        requirePlatform(id, workspace);
-                        List<Path> files = taskFiles(config.getPictureLocalPath(), row.getBusinessId(),
-                                config.getMockScenario().getSourcePath(), config.getMockPicturePath());
-                        monitoring.removeMonitoring(row.getBusinessId());
-                        reports.deleteTaskFiles(row);
+                        requireDeletable(id, workspace);
+                        boolean platform="PLATFORM".equals(row.getTaskSource());
+                        // 上级历史目录按businessId共享，无法证明文件独占时保留文件，仅精确清理数据库图片。
+                        List<Path> files = platform ? taskFiles(config.getPictureLocalPath(), row.getBusinessId(),
+                                config.getMockScenario().getSourcePath(), config.getMockPicturePath()) : Collections.emptyList();
+                        monitoring.removeMonitoring(row.getId(),row.getEuaTaskId());
+                        if (platform || StringUtils.hasText(row.getEuaBusinessId())) reports.deleteTaskFiles(row);
                         try {
                             for (Path file : files) Files.deleteIfExists(file);
                         } catch (IOException e) {
                             throw new IllegalStateException("任务图片清理失败，请重试删除", e);
                         }
-                        pictures.delete(new LambdaQueryWrapper<CqDockTaskPictureEntity>()
-                                .eq(CqDockTaskPictureEntity::getBusinessId, row.getBusinessId()));
+                        pictures.delete(pictureQuery(row));
                         if (records.deleteById(id) != 1) throw new IllegalStateException("任务记录删除失败");
-                        restoreLatest(row);
+                        if (platform) restoreLatest(row);
                     });
                     CqDockMockController controller = mock.getIfAvailable();
                     if (controller != null) controller.forgetTask(row.getEuaTaskId());
                 }
-                log.info("EUA平台执行及关联本地数据已删除，不停止真实下级任务：recordId={}, planId={}", id, row.getPlanId());
+                log.info("EUA本地执行记录已删除，不停止下级；保留上级审计及巡视共享图片文件：recordId={}, planId={}, source={}", id, row.getPlanId(),row.getTaskSource());
             } finally { task.unlock(); }
         } finally { dispatch.unlock(); }
+    }
+
+    private LambdaQueryWrapper<CqDockTaskPictureEntity> pictureQuery(CqDockTaskRecordEntity row) {
+        LambdaQueryWrapper<CqDockTaskPictureEntity> query=new LambdaQueryWrapper<CqDockTaskPictureEntity>()
+                .eq(CqDockTaskPictureEntity::getBusinessId,row.getBusinessId());
+        if (StringUtils.hasText(row.getEuaTaskId())) query.eq(CqDockTaskPictureEntity::getEuaTaskId,row.getEuaTaskId());
+        else query.isNull(CqDockTaskPictureEntity::getEuaTaskId);
+        return query;
+    }
+
+    private CqDockTaskRecordEntity requireDeletable(Long id, String workspace) {
+        CqDockTaskRecordEntity row=id==null?null:records.selectById(id);
+        if (row==null) throw new IllegalArgumentException("任务记录不存在");
+        if ("PLATFORM".equals(row.getTaskSource())) row=requirePlatform(id,workspace);
+        else {
+            List<WaylineFileEntity> linkedRoutes = StringUtils.hasText(row.getRouteId())
+                    ? routes.selectList(new LambdaQueryWrapper<WaylineFileEntity>()
+                    .eq(WaylineFileEntity::getWaylineId,row.getRouteId()).last("LIMIT 2")) : Collections.emptyList();
+            if (!linkedRoutes.isEmpty()) {
+                if (linkedRoutes.size()!=1 || !Objects.equals(workspace,linkedRoutes.get(0).getWorkspaceId()))
+                    throw new IllegalArgumentException("无工作空间权限");
+            } else {
+                List<WorkspaceEntity> available=workspaces.selectList(new QueryWrapper<WorkspaceEntity>().last("LIMIT 2"));
+                if (available.size()!=1 || !Objects.equals(workspace,available.get(0).getWorkspaceId()))
+                    throw new IllegalArgumentException("无工作空间权限");
+            }
+        }
+        return row;
+    }
+
+    private String patrolBlockedReason(CqDockTaskRecordEntity row, String workspace) {
+        if (centerTasks==null || row.getId()==null || row.getPlanId()==null || !StringUtils.hasText(row.getEuaTaskId())) return "历史上级执行缺少可靠关联，禁止删除";
+        List<com.dji.sample.df.centerOrdinary.CenterOrdinaryTaskEntity> linked=centerTasks.selectList(
+                new LambdaQueryWrapper<com.dji.sample.df.centerOrdinary.CenterOrdinaryTaskEntity>()
+                        .eq(com.dji.sample.df.centerOrdinary.CenterOrdinaryTaskEntity::getEuaRecordId,row.getId()));
+        if (linked.size()!=1) return "上级执行审计关联不存在或不唯一，禁止删除";
+        com.dji.sample.df.centerOrdinary.CenterOrdinaryTaskEntity upper=linked.get(0);
+        if (!Objects.equals(workspace,upper.getWorkspaceId()) || !Integer.valueOf(5).equals(upper.getPlanType())
+                || upper.getUpperPlanId()==null || !Objects.equals(row.getPlanId().toString(),upper.getPlanId())
+                || !Objects.equals(row.getBusinessId(),upper.getTaskCode()) || !Objects.equals(row.getSubCode(),upper.getSubCode())
+                || !Objects.equals(row.getRouteId(),upper.getRouteId()) || !Objects.equals(row.getEuaTaskId(),upper.getEuaTaskId())) return "上级执行关联或工作空间不一致，禁止删除";
+        if (records.selectCount(new LambdaQueryWrapper<CqDockTaskRecordEntity>().eq(CqDockTaskRecordEntity::getEuaTaskId,row.getEuaTaskId()))!=1)
+            return "EUA任务ID不唯一，禁止删除";
+        return null;
+    }
+
+    public void populateDeleteView(CqDockTaskRecordEntity row) {
+        row.setCanDelete(false);
+        try {
+            if ("PLATFORM".equals(row.getTaskSource()) && Objects.equals(row.getReportToPatrol(),0)) {
+                row.setCanDelete(true); row.setDeleteBlockedReason(null); return;
+            }
+            // 此处只用本地审计证据，不查询下级实时API；删除时仍完整复核权限和图片状态。
+            List<com.dji.sample.df.centerOrdinary.CenterOrdinaryTaskEntity> linked=centerTasks.selectList(new LambdaQueryWrapper<com.dji.sample.df.centerOrdinary.CenterOrdinaryTaskEntity>()
+                    .eq(com.dji.sample.df.centerOrdinary.CenterOrdinaryTaskEntity::getEuaRecordId,row.getId()));
+            String reason=linked.size()==1 ? patrolBlockedReason(row,linked.get(0).getWorkspaceId()) : "上级执行关联不存在或不唯一";
+            if (reason==null) {
+                for (CqDockTaskPictureEntity image:pictures.selectList(pictureQuery(row))) {
+                    if (image.getAnalysisStatus()==null || Objects.equals(image.getAnalysisStatus(),0) || !Objects.equals(image.getReportStatus(),1)) { reason="图片分析或上级上报未完成"; break; }
+                }
+                if (reports.isGenerating(row)) reason="本地报告生成处理中";
+            }
+            row.setCanDelete(reason==null); row.setDeleteBlockedReason(reason);
+        } catch (RuntimeException e) { row.setDeleteBlockedReason("本地状态无法确认，禁止删除"); }
     }
 
     private CqDockTaskRecordEntity requirePlatform(Long id, String workspace) {

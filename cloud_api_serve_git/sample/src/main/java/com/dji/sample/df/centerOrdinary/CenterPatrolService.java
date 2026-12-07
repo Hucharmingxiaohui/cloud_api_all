@@ -252,6 +252,63 @@ public class CenterPatrolService {
             changeLocked(p,state); return null;});
     }
 
+    public CenterOrdinaryTaskEntity requireEuaMapping(CqEuaPlanEntity eua, String workspace) {
+        List<CenterOrdinaryTaskEntity> linked = tasks.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<CenterOrdinaryTaskEntity>()
+                .eq(CenterOrdinaryTaskEntity::getPlanType, 5).eq(CenterOrdinaryTaskEntity::getPlanId, eua.getId().toString()));
+        if (linked.size()!=1) throw new IllegalArgumentException("EUA冻结安排不存在或映射不唯一，禁止猜测");
+        CenterOrdinaryTaskEntity r=linked.get(0);
+        CenterPatrolPlan p=r.getUpperPlanId()==null ? null : plans.selectById(r.getUpperPlanId());
+        validateEuaMapping(eua, r, p, workspace, false);
+        return r;
+    }
+
+    private void validateEuaMapping(CqEuaPlanEntity eua, CenterOrdinaryTaskEntity r, CenterPatrolPlan p, String workspace, boolean current) {
+        if (p==null || !"PATROL".equals(eua.getPlanSource()) || !"FIXED".equals(p.getScheduleMode())
+                || !StringUtils.hasText(workspace) || !Objects.equals(workspace,p.getWorkspaceId()) || !Objects.equals(workspace,r.getWorkspaceId())
+                || (current && !Objects.equals(p.getExecutionId(),r.getId())) || !Integer.valueOf(5).equals(r.getPlanType())
+                || !Objects.equals(eua.getId().toString(),r.getPlanId())
+                || !StringUtils.hasText(eua.getSubCode()) || !Objects.equals(eua.getSubCode(),r.getSubCode()) || !Objects.equals(p.getSubCode(),r.getSubCode())
+                || !StringUtils.hasText(eua.getPatrolTaskCode()) || !Objects.equals(eua.getPatrolTaskCode(),r.getTaskCode()) || !Objects.equals(p.getTaskCode(),r.getTaskCode())
+                || !StringUtils.hasText(eua.getRouteId()) || !Objects.equals(eua.getRouteId(),r.getRouteId()) || !Objects.equals(eua.getPointCodes(),r.getPointCodes()))
+            throw new IllegalArgumentException("EUA与上级冻结安排、工作空间或当前执行指针不一致，拒绝操作");
+    }
+
+    public CenterOrdinaryTaskEntity requireEuaMappingForPage(CqEuaPlanEntity eua, String workspace) {
+        List<CenterPatrolPlan> upper=plans.findBySubAndTask(eua.getSubCode(),eua.getPatrolTaskCode());
+        if (upper.size()!=1) throw new IllegalArgumentException("上级计划映射不唯一，拒绝猜测");
+        List<CenterOrdinaryTaskEntity> linked=tasks.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<CenterOrdinaryTaskEntity>()
+                .eq(CenterOrdinaryTaskEntity::getPlanType,5).eq(CenterOrdinaryTaskEntity::getUpperPlanId,upper.get(0).getId())
+                .eq(CenterOrdinaryTaskEntity::getPlanId,eua.getId().toString()));
+        if(linked.isEmpty()) throw new IllegalArgumentException("EUA冻结安排不存在");
+        CenterOrdinaryTaskEntity latest=Collections.max(linked,Comparator.comparing(CenterOrdinaryTaskEntity::getId));
+        validateEuaMapping(eua,latest,upper.get(0),workspace,false);
+        return latest;
+    }
+
+    public void changeEua(CqEuaPlanEntity eua, int state, String workspace) {
+        if (state<0 || state>2) throw new IllegalArgumentException("无效启停状态");
+        CenterOrdinaryTaskEntity initial=requireEuaMapping(eua,workspace);
+        tx.executeWithoutResult(s->{
+            CenterPatrolPlan p=plans.lock(initial.getUpperPlanId());
+            CenterOrdinaryTaskEntity r=requireEuaMapping(eua,workspace);
+            validateEuaMapping(eua,r,p,workspace,state==0);
+            changeLocked(p,state);
+        });
+    }
+
+    public CenterOrdinaryTaskEntity immediateEua(CqEuaPlanEntity eua, Long expected, String workspace) {
+        CenterOrdinaryTaskEntity initial=requireEuaMapping(eua,workspace);
+        if (expected==null || !Objects.equals(expected,initial.getId())) throw new IllegalArgumentException("冻结执行安排已变化，请刷新页面");
+        tx.executeWithoutResult(s->{
+            CenterPatrolPlan p=plans.lock(initial.getUpperPlanId());
+            CenterOrdinaryTaskEntity r=requireEuaMapping(eua,workspace);
+            validateEuaMapping(eua,r,p,workspace,true);
+            if (!Integer.valueOf(0).equals(p.getIsenable())) throw new IllegalArgumentException("上级计划未启用或已删除");
+            if (!"SCHEDULED".equals(r.getStatus())) throw new IllegalArgumentException("安排已领取或已执行，禁止重复下发");
+        });
+        return dispatch(expected,true);
+    }
+
     private void changeLocked(CenterPatrolPlan p,int state) {
         if(Integer.valueOf(2).equals(p.getIsenable())) {
             if(state==2) return;

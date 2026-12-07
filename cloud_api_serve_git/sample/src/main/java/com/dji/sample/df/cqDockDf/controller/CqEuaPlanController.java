@@ -23,6 +23,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.server.ResponseStatusException;
 
 import javax.annotation.Resource;
+import javax.servlet.http.HttpServletRequest;
+import java.util.List;
 
 @Slf4j
 @RestController
@@ -47,15 +49,67 @@ public class CqEuaPlanController {
     @Resource
     private com.dji.sample.df.cqDockDf.service.CqEuaTaskDeleteService taskDeleteService;
 
+    private String workspace(HttpServletRequest request) {
+        com.dji.sample.common.model.CustomClaim claim=(com.dji.sample.common.model.CustomClaim)
+                request.getAttribute(com.dji.sample.component.AuthInterceptor.TOKEN_CLAIM);
+        if (claim==null || !org.springframework.util.StringUtils.hasText(claim.getWorkspaceId()))
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.UNAUTHORIZED,"请先登录工作空间");
+        return claim.getWorkspaceId();
+    }
+
+    private List<Long> validIds(com.dji.sample.df.cqDockDf.model.dto.CqEuaIdsRequest request) {
+        List<Long> ids=request==null?null:request.getIds();
+        if (ids==null || ids.isEmpty() || ids.size()>100 || ids.contains(null)
+                || ids.stream().anyMatch(id->id<=0) || ids.stream().distinct().count()!=ids.size())
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.BAD_REQUEST,"ID列表必须为1..100个正数且不重复");
+        return ids;
+    }
+
+    private com.dji.sample.df.cqDockDf.model.dto.CqEuaBatchResult batch(List<Long> ids, java.util.function.Consumer<Long> action) {
+        List<Long> succeeded=new java.util.ArrayList<>();
+        List<com.dji.sample.df.cqDockDf.model.dto.CqEuaBatchResult.Failure> failures=new java.util.ArrayList<>();
+        for (Long id:ids) {
+            try { action.accept(id); succeeded.add(id); }
+            catch (IllegalArgumentException | IllegalStateException e) { failures.add(new com.dji.sample.df.cqDockDf.model.dto.CqEuaBatchResult.Failure(id,e.getMessage())); }
+            catch (RuntimeException e) { failures.add(new com.dji.sample.df.cqDockDf.model.dto.CqEuaBatchResult.Failure(id,"操作失败")); log.error("EUA批量操作单条失败: id={}",id,e); }
+        }
+        com.dji.sample.df.cqDockDf.model.dto.CqEuaBatchResult data=new com.dji.sample.df.cqDockDf.model.dto.CqEuaBatchResult();
+        data.setSucceededIds(succeeded); data.setFailures(failures); return data;
+    }
+
+    @PostMapping("/patrol-state")
+    public Result patrolState(@RequestParam Long id,@RequestParam int state,javax.servlet.http.HttpServletRequest request) {
+        try { cqEuaPlanService.changePatrolState(id,state,workspace(request)); return Result.success("状态已更新"); }
+        catch (IllegalArgumentException e) { return Result.error(e.getMessage()); }
+    }
+
+    @PostMapping("/patrol-execute")
+    public Result patrolExecute(@RequestBody CqEuaPlanExecuteRequest request,javax.servlet.http.HttpServletRequest http) {
+        try {
+            if (request==null || request.getPlanId()==null) return Result.error("计划ID不能为空");
+            return Result.success(cqEuaPlanService.executePatrol(request.getPlanId(),request.getExecutionId(),workspace(http)));
+        } catch (IllegalArgumentException | IllegalStateException e) { return Result.error(e.getMessage()); }
+    }
+
+    @PostMapping("/delete-batch")
+    public Result deleteBatch(@RequestBody com.dji.sample.df.cqDockDf.model.dto.CqEuaIdsRequest request,
+                              javax.servlet.http.HttpServletRequest http) {
+        List<Long> ids=validIds(request); String workspace=workspace(http);
+        return Result.success(batch(ids,id->cqEuaPlanService.delete(id,workspace)));
+    }
+
+    @PostMapping("/task-record/delete-batch")
+    public Result deleteTaskRecordBatch(@RequestBody com.dji.sample.df.cqDockDf.model.dto.CqEuaIdsRequest request,
+                                        javax.servlet.http.HttpServletRequest http) {
+        List<Long> ids=validIds(request); String workspace=workspace(http);
+        return Result.success(batch(ids,id->taskDeleteService.delete(id,workspace)));
+    }
+
     @PostMapping("/task-record/delete")
     public Result deleteTaskRecord(@RequestParam Long id, javax.servlet.http.HttpServletRequest request) {
-        com.dji.sample.common.model.CustomClaim claim = (com.dji.sample.common.model.CustomClaim)
-                request.getAttribute(com.dji.sample.component.AuthInterceptor.TOKEN_CLAIM);
-        if (claim == null || !org.springframework.util.StringUtils.hasText(claim.getWorkspaceId())) {
-            throw new ResponseStatusException(org.springframework.http.HttpStatus.UNAUTHORIZED, "请先登录工作空间");
-        }
+        String currentWorkspace=workspace(request);
         try {
-            taskDeleteService.delete(id, claim.getWorkspaceId());
+            taskDeleteService.delete(id, currentWorkspace);
             return Result.success("本次执行及关联本地数据已删除；未停止下级任务");
         } catch (IllegalArgumentException | IllegalStateException e) {
             return Result.error(e.getMessage());
@@ -137,9 +191,9 @@ public class CqEuaPlanController {
     }
 
     @PostMapping("/delete")
-    public Result delete(@RequestParam Long id) {
+    public Result delete(@RequestParam Long id, javax.servlet.http.HttpServletRequest request) {
         try {
-            cqEuaPlanService.delete(id);
+            cqEuaPlanService.delete(id,workspace(request));
             return Result.success("删除成功");
         } catch (IllegalArgumentException e) {
             return Result.error(e.getMessage());
@@ -149,6 +203,7 @@ public class CqEuaPlanController {
     @PostMapping("/execute")
     public Result execute(@RequestBody CqEuaPlanExecuteRequest request) {
         try {
+            if (request.getPlanId()==null) return Result.error("计划ID不能为空");
             return Result.success(cqEuaPlanService.execute(request.getPlanId()));
         } catch (IllegalArgumentException e) {
             return Result.error(e.getMessage());

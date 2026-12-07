@@ -81,4 +81,7 @@ public class CqDockTaskRecordEntity {
     @TableField("update_time")
     @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "Asia/Shanghai")
     private Date updateTime;
+
+    @TableField(exist = false) private boolean canDelete;
+    @TableField(exist = false) private String deleteBlockedReason;
 }

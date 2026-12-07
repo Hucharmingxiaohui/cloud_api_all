@@ -345,6 +345,7 @@ public class CqEuaTaskReportService implements AutoCloseable {
     }
 
     public synchronized void deleteTaskFiles(CqDockTaskRecordEntity record) {
+        if (active.contains(key(record))) throw new IllegalStateException("本地报告生成处理中，禁止删除");
         String key = key(record);
         Path root = storage();
         try {
@@ -359,6 +360,8 @@ public class CqEuaTaskReportService implements AutoCloseable {
             log.info("EUA任务报告及排队生成状态已清理：recordId={}", record.getId());
         } catch (IOException e) { throw new IllegalStateException("任务报告清理失败，请重试删除", e); }
     }
+
+    public synchronized boolean isGenerating(CqDockTaskRecordEntity record) { return active.contains(key(record)); }
 
     private void deleteTemp(Path path) {
         if (path == null) return;

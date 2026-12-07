@@ -26,6 +26,9 @@ public interface CenterOrdinaryTaskMapper extends BaseMapper<CenterOrdinaryTaskE
     @Select("SELECT * FROM df_center_ordinary_task WHERE upper_plan_id IS NOT NULL AND plan_type=5 AND eua_record_id=#{record}")
     CenterOrdinaryTaskEntity findEuaRecord(@Param("record") long record);
 
+    @Select("SELECT * FROM df_center_ordinary_task WHERE id=#{id} AND upper_plan_id IS NOT NULL LIMIT 1")
+    CenterOrdinaryTaskEntity selectUpper(@Param("id") long id);
+
     @Update("UPDATE df_center_ordinary_task SET status=#{status},message=#{message} WHERE plan_type=5 AND eua_record_id=#{record} AND eua_task_id=#{task} AND status='DISPATCHED'")
     int euaTerminal(@Param("record") long record, @Param("task") String task, @Param("status") String status, @Param("message") String message);
 

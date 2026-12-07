@@ -11,21 +11,21 @@
         <el-form-item>
           <el-button class="new_btn" type="primary" :icon="Search" @click="searchRecords">查询</el-button>
           <el-button class="new_btn1" type="primary" :icon="Refresh" @click="reset">重置</el-button>
+          <el-button class="batch-delete" type="danger" :disabled="!selectedRecordIds.length || recordBusy || recordLoading" :loading="recordActionLoading" @click="deleteRecords">批量删除（{{ selectedRecordIds.length }}）</el-button>
         </el-form-item>
       </el-form>
     </div>
 
     <div class="content">
-      <el-table :data="taskRecordData" v-loading="recordLoading" border style="width: 100%">
+      <el-table ref="recordTableRef" :data="taskRecordData" v-loading="recordLoading" border style="width: 100%" @selection-change="selectRecords">
+        <el-table-column type="selection" width="48" />
         <el-table-column type="index" label="序号" width="70" align="center" />
         <el-table-column prop="taskName" label="任务名称" min-width="230" show-overflow-tooltip />
         <el-table-column prop="planName" label="所属计划名称" min-width="160" show-overflow-tooltip />
         <el-table-column label="任务来源" width="100" align="center">
           <template #default="scope">{{ scope.row.taskSource === 'PATROL' ? '上级巡视' : '平台计划' }}</template>
         </el-table-column>
-        <el-table-column prop="businessId" label="本地任务编码" width="230" show-overflow-tooltip />
         <el-table-column prop="euaTaskId" label="EUA任务ID" width="180" show-overflow-tooltip />
-        <el-table-column prop="routeId" label="航线ID" width="170" show-overflow-tooltip />
         <el-table-column label="下发状态" width="100" align="center">
           <template #default="scope">
             <el-tag v-if="scope.row.success === 1" type="success">成功</el-tag>
@@ -44,9 +44,9 @@
         <el-table-column label="操作" width="340" fixed="right" align="center">
           <template #default="scope">
             <el-button link type="primary" @click="openTaskResult(scope.row)">任务结果</el-button>
-            <el-button link type="primary" :loading="syncLoading[scope.row.id]" :disabled="reportSyncLoading[scope.row.id]" @click="syncResults(scope.row)">结果同步</el-button>
-            <el-button v-if="scope.row.taskSource === 'PATROL'" link type="primary" :loading="reportSyncLoading[scope.row.id]" :disabled="syncLoading[scope.row.id]" @click="syncResultsAndReport(scope.row)">结果同步上报</el-button>
-            <el-button v-if="scope.row.taskSource === 'PLATFORM'" link type="danger" :loading="deleteLoading[scope.row.id]" :disabled="syncLoading[scope.row.id] || reportSyncLoading[scope.row.id]" @click="deleteRecord(scope.row)">删除</el-button>
+            <el-button link type="primary" :loading="syncLoading[scope.row.id]" :disabled="recordBusy || recordLoading" @click="syncResults(scope.row)">结果同步</el-button>
+            <el-button v-if="scope.row.taskSource === 'PATROL'" link type="primary" :loading="reportSyncLoading[scope.row.id]" :disabled="recordBusy || recordLoading" @click="syncResultsAndReport(scope.row)">结果同步上报</el-button>
+            <el-button link type="danger" :loading="deleteLoading[scope.row.id]" :disabled="recordBusy || recordLoading" @click="deleteRecord(scope.row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -68,12 +68,13 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { deleteEuaTaskRecord, getEuaTaskExecutionStatus, getEuaTaskRecordPage, syncEuaTaskResults, syncEuaTaskResultsAndReport } from '/@/api/cq-eua-plan'
+import { deleteEuaTaskRecord, deleteEuaTaskRecordsBatch, getEuaTaskExecutionStatus, getEuaTaskRecordPage, syncEuaTaskResults, syncEuaTaskResultsAndReport } from '/@/api/cq-eua-plan'
 import { createTaskStatusLoader } from './euaTaskStatus'
+import { actionError, batchDeleteSucceeded } from './euaActions'
 
 const recordLoading = ref(false)
 const router = useRouter()
@@ -83,24 +84,34 @@ const statusLoader = createTaskStatusLoader(getEuaTaskExecutionStatus)
 const syncLoading = reactive<Record<string, boolean>>({})
 const reportSyncLoading = reactive<Record<string, boolean>>({})
 const deleteLoading = reactive<Record<string, boolean>>({})
+const recordActionLoading = ref(false)
+const selectedRecordIds = ref<Array<number | string>>([])
+const recordTableRef = ref<{ clearSelection:() => void }>()
+const recordBusy = computed(() => recordActionLoading.value || Object.values(syncLoading).some(Boolean) || Object.values(reportSyncLoading).some(Boolean) || Object.values(deleteLoading).some(Boolean))
+
+function selectRecords (rows: any[]) {
+  selectedRecordIds.value = recordLoading.value ? [] : rows.map(row => row.id)
+}
 
 async function deleteRecord (row: any) {
-  if (row.taskSource !== 'PLATFORM' || !row.id || deleteLoading[row.id] || syncLoading[row.id] || reportSyncLoading[row.id]) return
+  if (!row.id || recordBusy.value || recordLoading.value) return
   deleteLoading[row.id] = true
   try {
     try {
-      await ElMessageBox.confirm('删除本次执行及其图片、分析、报告和本地文件，保留计划和素材。不停止真实下级任务，删除后不再同步该任务。是否继续？', '删除执行记录', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
+      await ElMessageBox.confirm('是否确定删除？', '提示', { type: 'warning', confirmButtonText: '确定', cancelButtonText: '取消' })
     } catch { return }
+    console.info('EUA任务：删除执行记录', row.id)
     const res = await deleteEuaTaskRecord(row.id)
     if (res.code !== 0) {
-      await ElMessageBox.alert(res.msg || '删除失败', '删除执行记录')
+      ElMessage.error('删除失败')
+      await getTaskRecords()
       return
     }
-    ElMessage.success('本次执行及关联本地数据已删除')
-    if (taskRecordData.value.length === 1 && recordPagination.current > 1) recordPagination.current--
+    ElMessage.success('删除成功')
     await getTaskRecords()
   } catch (error: any) {
-    await ElMessageBox.alert(error?.response?.data?.msg || error?.message || '删除失败', '删除执行记录')
+    ElMessage.error('删除失败')
+    await getTaskRecords()
   } finally { deleteLoading[row.id] = false }
 }
 
@@ -121,6 +132,8 @@ const recordPagination = reactive({
 })
 
 async function getTaskRecords () {
+  selectedRecordIds.value = []
+  recordTableRef.value?.clearSelection()
   const token = statusLoader.begin()
   executionStatuses.value = {}
   recordLoading.value = true
@@ -136,10 +149,14 @@ async function getTaskRecords () {
       const data = res.data || {}
       taskRecordData.value = (data.records || []).map(normalizeTaskRecordRow)
       recordPagination.total = data.total || 0
+      const lastPage = Math.max(1, Math.ceil(recordPagination.total / recordPagination.pageSize))
+      if (recordPagination.current > lastPage) { recordPagination.current = lastPage; await getTaskRecords(); return }
       statusLoader.load(token, taskRecordData.value, (id, text) => {
         executionStatuses.value[id] = text
       })
-    }
+    } else ElMessage.error(actionError(res, '任务记录加载失败'))
+  } catch (error) {
+    if (statusLoader.isCurrent(token)) ElMessage.error(actionError(error, '任务记录加载失败'))
   } finally {
     if (statusLoader.isCurrent(token)) recordLoading.value = false
   }
@@ -165,14 +182,14 @@ function openTaskResult (row: any) {
 
 async function syncResults (row: any) {
   const id = row.id
-  if (!id || syncLoading[id] || reportSyncLoading[id] || deleteLoading[id]) return
+  if (!id || recordBusy.value || recordLoading.value) return
   syncLoading[id] = true
   try {
     const res = await syncEuaTaskResults(id)
-    if (res.code === 0) ElMessage.success(typeof res.data === 'string' ? res.data : res.msg || '已提交同步')
-    else await ElMessageBox.alert(res.msg || '结果同步失败', '结果同步')
+    if (res.code === 0) ElMessage.success(typeof res.data === 'string' ? res.data : actionError(res, '已提交同步'))
+    else await ElMessageBox.alert(actionError(res, '结果同步失败'), '结果同步')
   } catch (error: any) {
-    await ElMessageBox.alert(error?.response?.data?.msg || error?.message || '结果同步失败', '结果同步')
+    await ElMessageBox.alert(actionError(error, '结果同步失败'), '结果同步')
   } finally {
     syncLoading[id] = false
   }
@@ -189,18 +206,37 @@ function normalizeTaskRecordRow (item: any) {
     taskName: item.taskName || item.task_name || '',
     planName: item.planName || item.plan_name || '',
     bayId: item.bayId || item.bay_id || '',
-    routeId: item.routeId || item.route_id || '',
     euaTaskId: item.euaTaskId || item.eua_task_id || item.taskId || item.task_id || '',
     taskId: item.taskId || item.task_id || item.euaTaskId || item.eua_task_id || '',
     responseMsg: item.responseMsg || item.response_msg || '',
     success: item.success,
-    createTime: item.createTime || item.create_time || ''
+    createTime: item.createTime || item.create_time || '',
+    canDelete: item.canDelete !== undefined ? item.canDelete : item.can_delete,
+    deleteBlockedReason: item.deleteBlockedReason || item.delete_blocked_reason || ''
   }
+}
+
+async function deleteRecords () {
+  if (recordBusy.value || recordLoading.value || !selectedRecordIds.value.length) return
+  if (selectedRecordIds.value.length > 100) { ElMessage.warning('批量删除最多100条'); return }
+  const ids = [...selectedRecordIds.value]
+  recordActionLoading.value = true
+  try {
+    try { await ElMessageBox.confirm('是否确定删除？', '提示', { type: 'warning' }) } catch { return }
+    console.info('EUA任务：批量删除选定记录', ids)
+    const res = await deleteEuaTaskRecordsBatch(ids)
+    if (res.code === 0 && batchDeleteSucceeded(res.data, ids.length)) ElMessage.success('删除成功')
+    else ElMessage.error('删除失败')
+    await getTaskRecords()
+  } catch (error) {
+    ElMessage.error('删除失败')
+    await getTaskRecords()
+  } finally { recordActionLoading.value = false }
 }
 
 async function syncResultsAndReport (row: any) {
   const id = row.id
-  if (row.taskSource !== 'PATROL' || !id || syncLoading[id] || reportSyncLoading[id]) return
+  if (row.taskSource !== 'PATROL' || !id || recordBusy.value || recordLoading.value) return
   reportSyncLoading[id] = true
   try {
     try {
@@ -209,10 +245,10 @@ async function syncResultsAndReport (row: any) {
       return
     }
     const res = await syncEuaTaskResultsAndReport(id)
-    if (res.code === 0) ElMessage.success(typeof res.data === 'string' ? res.data : res.msg || '已提交同步上报')
-    else await ElMessageBox.alert(res.msg || '结果同步上报失败', '结果同步上报')
+    if (res.code === 0) ElMessage.success(typeof res.data === 'string' ? res.data : actionError(res, '已提交同步上报'))
+    else await ElMessageBox.alert(actionError(res, '结果同步上报失败'), '结果同步上报')
   } catch (error: any) {
-    await ElMessageBox.alert(error?.response?.data?.msg || error?.message || '结果同步上报失败', '结果同步上报')
+    await ElMessageBox.alert(actionError(error, '结果同步上报失败'), '结果同步上报')
   } finally {
     reportSyncLoading[id] = false
   }

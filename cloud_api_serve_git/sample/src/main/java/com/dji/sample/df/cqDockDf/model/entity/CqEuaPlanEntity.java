@@ -84,4 +84,13 @@ public class CqEuaPlanEntity {
     @TableField("update_time")
     @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "Asia/Shanghai")
     private Date updateTime;
+
+    @TableField(exist = false) private Long upperPlanId;
+    @TableField(exist = false) private Integer upperState;
+    @TableField(exist = false) private Long executionId;
+    @TableField(exist = false) private String executionStatus;
+    @TableField(exist = false) private Long scheduledTime;
+    @TableField(exist = false) private String fixedStartTime;
+    @TableField(exist = false) private boolean canDispatch;
+    @TableField(exist = false) private boolean canDelete;
 }

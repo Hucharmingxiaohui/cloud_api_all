@@ -32,17 +32,26 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.Files;
 import javax.annotation.Resource;
+import org.springframework.context.annotation.Lazy;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 @Slf4j
 @Service
 public class CqEuaPlanService {
+
+    @Resource @Lazy
+    private com.dji.sample.df.centerOrdinary.CenterPatrolService centerPatrolService;
+    @Resource private com.dji.sample.df.centerOrdinary.dao.CenterPatrolPlanMapper centerPlans;
+    @Resource private com.dji.sample.df.centerOrdinary.dao.CenterOrdinaryTaskMapper centerTasks;
+    @Resource @Lazy private CqEuaTaskDeleteService taskDeleteService;
 
     @Resource
     private org.springframework.transaction.PlatformTransactionManager transactionManager;
@@ -114,7 +123,32 @@ public class CqEuaPlanService {
             result.getRecords().forEach(plan -> plan.setLastTaskName(names.get(plan.getLastTaskCode())));
         }
         result.getRecords().forEach(this::populateSelection);
+        result.getRecords().forEach(this::populateUpperView);
         return result;
+    }
+
+    private void populateUpperView(CqEuaPlanEntity plan) {
+        if (!"PATROL".equals(plan.getPlanSource())) {
+            plan.setCanDispatch(plan.getEnabled() == null || plan.getEnabled() == 1);
+            plan.setCanDelete(true);
+            return;
+        }
+        com.dji.sample.df.centerOrdinary.CenterOrdinaryTaskEntity frozen;
+        try {
+            List<com.dji.sample.df.centerOrdinary.CenterPatrolPlan> matches = centerPlans.findBySubAndTask(plan.getSubCode(), plan.getPatrolTaskCode());
+            if (matches.size()!=1) return;
+            frozen=centerPatrolService.requireEuaMappingForPage(plan,matches.get(0).getWorkspaceId());
+        } catch (IllegalArgumentException e) { return; }
+        com.dji.sample.df.centerOrdinary.CenterPatrolPlan upper = centerPlans.selectById(frozen.getUpperPlanId());
+        plan.setUpperPlanId(upper.getId()); plan.setUpperState(upper.getIsenable()); plan.setExecutionId(upper.getExecutionId());
+        plan.setScheduledTime(frozen.getScheduledTime());
+        if (upper.getExecutionId() != null) {
+            com.dji.sample.df.centerOrdinary.CenterOrdinaryTaskEntity task = centerTasks.selectById(upper.getExecutionId());
+            if (task != null) { plan.setExecutionStatus(task.getStatus()); plan.setFixedStartTime(task.getFixedStartTime()); }
+        }
+        plan.setCanDispatch(Integer.valueOf(0).equals(upper.getIsenable()) && upper.getExecutionId() != null
+                && Objects.equals(upper.getExecutionId(),frozen.getId()) && "SCHEDULED".equals(plan.getExecutionStatus()));
+        plan.setCanDelete(Integer.valueOf(0).equals(upper.getIsenable()));
     }
 
     @org.springframework.transaction.annotation.Transactional(rollbackFor = Exception.class)
@@ -162,8 +196,59 @@ public class CqEuaPlanService {
             throw new IllegalArgumentException("计划ID不能为空");
         }
         CqEuaPlanEntity plan = cqEuaPlanMapper.selectById(id);
-        if (plan != null) requirePlatformPlan(plan);
-        cqEuaPlanMapper.deleteById(id);
+        if (plan == null) return;
+        if ("PATROL".equals(plan.getPlanSource())) throw new IllegalArgumentException("巡视计划请通过上级计划删除");
+        requirePlatformPlan(plan); cqEuaPlanMapper.deleteById(id);
+    }
+
+    public void changePatrolState(Long id, int state, String workspace) {
+        CqEuaPlanEntity plan = cqEuaPlanMapper.selectById(id);
+        if (plan == null || !"PATROL".equals(plan.getPlanSource())) throw new IllegalArgumentException("巡视计划不存在");
+        centerPatrolService.changeEua(plan,state,workspace);
+    }
+
+    public CqDockTaskDispatchResult executePatrol(Long id, Long expectedExecutionId, String workspace) {
+        CqEuaPlanEntity plan = cqEuaPlanMapper.selectById(id);
+        if (plan == null || !"PATROL".equals(plan.getPlanSource())) throw new IllegalArgumentException("巡视计划不存在");
+        com.dji.sample.df.centerOrdinary.CenterOrdinaryTaskEntity result = centerPatrolService.immediateEua(plan,expectedExecutionId,workspace);
+        CqDockTaskDispatchResult response = new CqDockTaskDispatchResult();
+        response.setTaskCode(result == null ? plan.getPatrolTaskCode() : result.getTaskCode());
+        response.setTaskName(result == null ? plan.getPlanName() : result.getTaskName());
+        response.setEuaTaskId(result == null ? null : result.getEuaTaskId()); response.setSuccess(result != null);
+        response.setResponseMsg(result == null ? "立即下发未确认，禁止重复重试" : "已消费原定时安排"); return response;
+    }
+
+    public void delete(Long id, String workspace) {
+        CqEuaPlanEntity plan=id==null?null:cqEuaPlanMapper.selectById(id);
+        if (plan==null) throw new IllegalArgumentException("计划不存在");
+        if ("PATROL".equals(plan.getPlanSource())) {
+            requireWorkspace(plan.getRouteId(),workspace);
+            new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                List<com.dji.sample.df.centerOrdinary.CenterPatrolPlan> linked = centerPlans.findBySubAndTask(plan.getSubCode(),plan.getPatrolTaskCode());
+                for (com.dji.sample.df.centerOrdinary.CenterPatrolPlan upper : linked) {
+                    if (!Objects.equals(workspace,upper.getWorkspaceId())) throw new IllegalArgumentException("无工作空间权限");
+                    centerPatrolService.change(upper.getId(),2,workspace);
+                }
+                if (cqEuaPlanMapper.deleteById(id)!=1) throw new IllegalStateException("删除失败");
+            });
+            log.info("EUA巡视计划已删除：planId={}，关联未开始安排已禁用",id);
+            return;
+        }
+        requireWorkspace(plan.getRouteId(),workspace);
+        delete(id);
+    }
+
+    void requireWorkspace(String routeId, String workspace) {
+        if (!StringUtils.hasText(workspace)) throw new IllegalArgumentException("请先登录工作空间");
+        List<com.dji.sample.wayline.model.entity.WaylineFileEntity> linked=StringUtils.hasText(routeId)?exportRoutes.selectList(
+                new LambdaQueryWrapper<com.dji.sample.wayline.model.entity.WaylineFileEntity>()
+                        .eq(com.dji.sample.wayline.model.entity.WaylineFileEntity::getWaylineId,routeId).last("LIMIT 2")):java.util.Collections.emptyList();
+        if (!linked.isEmpty()) {
+            if (linked.size()!=1 || !workspace.equals(linked.get(0).getWorkspaceId())) throw new IllegalArgumentException("无工作空间权限或航线归属不唯一");
+        } else {
+            List<com.dji.sample.df.manageDf.model.entity.WorkspaceEntity> available=exportWorkspaces.selectList(new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<com.dji.sample.df.manageDf.model.entity.WorkspaceEntity>().last("LIMIT 2"));
+            if (available.size()!=1 || !workspace.equals(available.get(0).getWorkspaceId())) throw new IllegalArgumentException("无工作空间权限或EUA归属不唯一");
+        }
     }
 
     public CqDockTaskDispatchResult execute(Long planId) {
@@ -337,6 +422,7 @@ public class CqEuaPlanService {
             cqEuaPlanMapper.selectBatchIds(byPlan.keySet()).forEach(plan ->
                     byPlan.get(plan.getId()).forEach(record -> record.setPlanName(plan.getPlanName())));
         }
+        result.getRecords().forEach(taskDeleteService::populateDeleteView);
         return result;
     }
 

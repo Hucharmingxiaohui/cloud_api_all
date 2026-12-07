@@ -21,4 +21,7 @@ public interface CenterPatrolPlanMapper extends BaseMapper<CenterPatrolPlan> {
     CenterPatrolPlan lock(@Param("id") long id);
     @Select("SELECT * FROM df_center_patrol_plan WHERE center_code=#{center} AND task_code=#{code} LIMIT 2")
     List<CenterPatrolPlan> controlCandidates(@Param("center") String center, @Param("code") String code);
+
+    @Select("SELECT * FROM df_center_patrol_plan WHERE sub_code=#{sub} AND task_code=#{code} LIMIT 2")
+    List<CenterPatrolPlan> findBySubAndTask(@Param("sub") String sub, @Param("code") String code);
 }

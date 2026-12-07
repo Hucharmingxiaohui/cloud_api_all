@@ -299,6 +299,16 @@ public class CqDockTaskStatusHandler {
         removeMonitorKey(taskCode);
     }
 
+    public void removeMonitoring(Long recordId, String euaTaskId) {
+        Set<Object> keys=redisUtils.members(MONITOR_SET);
+        if (keys==null) return;
+        for (Object key:keys) {
+            Map<Object,Object> detail=redisUtils.getHashEntries(MONITOR_HASH+":"+key);
+            if (detail!=null && Objects.equals(String.valueOf(recordId),Objects.toString(detail.get("recordId"),null))
+                    && Objects.equals(euaTaskId,detail.get("euaTaskId"))) removeMonitorKey(key.toString());
+        }
+    }
+
     private void removeMonitorKey(String taskCode) {
         redisUtils.remove(MONITOR_SET, taskCode);
         redisUtils.delete(MONITOR_HASH + ":" + taskCode);

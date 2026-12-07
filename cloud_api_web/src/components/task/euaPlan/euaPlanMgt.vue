@@ -11,21 +11,23 @@
         <el-form-item>
           <el-button class="new_btn" type="primary" :icon="Search" @click="getPlan">查询</el-button>
           <el-button class="new_btn1" type="primary" :icon="Refresh" @click="reset">重置</el-button>
+          <el-button class="batch-delete" type="danger" :disabled="!selectedPlanIds.length || actionLoading" :loading="actionLoading" @click="removePlans">批量删除（{{ selectedPlanIds.length }}）</el-button>
           <el-button class="new_btn" type="primary" :icon="Plus" @click="toCreatePlan">新建计划</el-button>
         </el-form-item>
       </el-form>
     </div>
 
     <div class="content">
-      <el-table :data="tableData" v-loading="loading" border style="width: 100%">
+      <el-table ref="planTableRef" :data="tableData" v-loading="loading" border style="width: 100%" @selection-change="selectPlans">
+        <el-table-column type="selection" width="48" />
         <el-table-column type="index" label="序号" width="70" align="center" />
         <el-table-column prop="planName" label="计划名称" show-overflow-tooltip />
         <el-table-column label="计划来源" width="100" align="center">
           <template #default="scope">{{ scope.row.planSource === 'PATROL' ? '上级巡视' : '平台计划' }}</template>
         </el-table-column>
-        <el-table-column prop="patrolTaskCode" label="上级任务编码" min-width="180" show-overflow-tooltip />
         <el-table-column prop="routeName" label="EUA航线名称" show-overflow-tooltip />
-        <el-table-column prop="routeId" label="EUA航线ID" show-overflow-tooltip />
+        <el-table-column label="定时执行时间" width="180"><template #default="scope">{{ formatSchedule(scope.row) }}</template></el-table-column>
+        <el-table-column label="上级状态" width="100" align="center"><template #default="scope">{{ upperStateText(scope.row) }}</template></el-table-column>
         <el-table-column prop="pointCount" label="点位数量" width="100" align="center">
           <template #default="scope">
             <span v-if="hasPlanPoints(scope.row)">{{ scope.row.pointCount }}</span>
@@ -43,11 +45,12 @@
         <el-table-column prop="lastTaskName" label="最近任务名称" min-width="200" show-overflow-tooltip />
         <el-table-column prop="lastEuaTaskId" label="最近EUA任务ID" show-overflow-tooltip />
         <el-table-column prop="lastExecuteTime" label="最近执行时间" width="180" show-overflow-tooltip />
-        <el-table-column label="操作" width="260" fixed="right" align="center">
+        <el-table-column label="操作" width="330" fixed="right" align="center">
           <template #default="scope">
-            <el-button link type="primary" :disabled="scope.row.planSource === 'PATROL' || !hasPlanPoints(scope.row) || executingIds.includes(scope.row.id)" :loading="executingIds.includes(scope.row.id)" @click="executePlan(scope.row)">立即执行</el-button>
-            <el-button link type="primary" :disabled="scope.row.planSource === 'PATROL'" @click="editPlan(scope.row)">编辑</el-button>
-            <el-button link type="danger" :disabled="scope.row.planSource === 'PATROL'" @click="removePlan(scope.row)">删除</el-button>
+            <el-button link type="primary" :disabled="!canExecute(scope.row) || executingIds.includes(scope.row.id)" :loading="executingIds.includes(scope.row.id)" @click="executePlan(scope.row)">下发任务</el-button>
+            <el-button link type="primary" :disabled="scope.row.planSource === 'PATROL' || actionLoading || saving" @click="editPlan(scope.row)">编辑</el-button>
+            <el-button v-if="scope.row.planSource === 'PATROL'" link type="primary" :disabled="![0, 1].includes(scope.row.upperState) || actionLoading || saving || loading" @click="togglePatrol(scope.row)">{{ scope.row.upperState === 0 ? '停用' : '启用' }}</el-button>
+            <el-button link type="danger" :disabled="actionLoading || saving || loading" @click="removePlan(scope.row)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -144,8 +147,9 @@
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElAlert, ElButton, ElMessage, ElMessageBox, ElSwitch, ElTree, FormInstance, FormRules } from 'element-plus'
 import { Plus, Refresh, Search } from '@element-plus/icons-vue'
-import { addEuaPlan, deleteEuaPlan, executeEuaPlan, getEuaPointOptions, getEuaPlanPage, updateEuaPlan, EuaPointGroup, EuaPlanPayload, EuaPlanRow } from '/@/api/cq-eua-plan'
+import { addEuaPlan, deleteEuaPlan, deleteEuaPlansBatch, executeEuaPatrolPlan, executeEuaPlan, setEuaPatrolState, getEuaPointOptions, getEuaPlanPage, updateEuaPlan, EuaPointGroup, EuaPlanPayload, EuaPlanRow } from '/@/api/cq-eua-plan'
 import { buildPointTree, hasPlanPoints, restoreSelection, selectionError } from './pointSelection'
+import { actionError, batchDeleteSucceeded } from './euaActions'
 
 const loading = ref(false)
 const saving = ref(false)
@@ -156,6 +160,10 @@ const optionsError = ref('')
 const selectionWarning = ref('')
 const selectionTreeRef = ref<InstanceType<typeof ElTree>>()
 const executingIds = ref<number[]>([])
+const actionLoading = ref(false)
+const selectedPlanIds = ref<number[]>([])
+const planTableRef = ref<{ clearSelection:() => void }>()
+let planRequest = 0
 const editingSnapshot = ref<EuaPlanRow | null>(null)
 let optionsRequest = 0
 const planDialogVisible = ref(false)
@@ -222,6 +230,9 @@ function reselectPoints () {
 }
 
 async function getPlan () {
+  const token = ++planRequest
+  selectedPlanIds.value = []
+  planTableRef.value?.clearSelection()
   loading.value = true
   try {
     const res = await getEuaPlanPage({
@@ -230,16 +241,22 @@ async function getPlan () {
       planName: queryForm.planName,
       routeName: queryForm.routeName
     })
+    if (token !== planRequest) return
     if (res.code === 0) {
       tableData.value = (res.data?.records || []).map(normalizePlanRow)
       pagination.total = res.data?.total || 0
+      const lastPage = Math.max(1, Math.ceil(pagination.total / pagination.pageSize))
+      if (pagination.current > lastPage) {
+        pagination.current = lastPage
+        await getPlan()
+      }
     } else {
-      ElMessage.error(res.message || '计划列表加载失败')
+      ElMessage.error(actionError(res, '计划列表加载失败'))
     }
-  } catch {
-    ElMessage.error('计划列表加载失败，请稍后重试')
+  } catch (error) {
+    if (token === planRequest) ElMessage.error(actionError(error, '计划列表加载失败，请稍后重试'))
   } finally {
-    loading.value = false
+    if (token === planRequest) loading.value = false
   }
 }
 
@@ -251,6 +268,7 @@ function reset () {
 }
 
 function toCreatePlan () {
+  if (actionLoading.value || saving.value) return
   resetPlanForm()
   planDialogVisible.value = true
   editingSnapshot.value = null
@@ -258,6 +276,7 @@ function toCreatePlan () {
 }
 
 function editPlan (row: any) {
+  if (row.planSource === 'PATROL' || actionLoading.value) return
   resetPlanForm()
   planForm.id = row.id
   planForm.planName = row.planName
@@ -307,9 +326,17 @@ function normalizePlanRow (item: any) {
     ...item,
     id: item.id,
     planSource: item.planSource || item.plan_source || 'PLATFORM',
-    patrolTaskCode: item.patrolTaskCode || item.patrol_task_code || '',
     planName: item.planName || item.plan_name || item.name || '',
     routeId: item.routeId || item.route_id || item.waylineId || item.wayline_id || '',
+    upperPlanId: item.upperPlanId ?? item.upper_plan_id ?? null,
+    upperState: item.upperState ?? item.upper_state ?? null,
+    executionId: item.executionId || item.execution_id || null,
+    executionStatus: item.executionStatus || item.execution_status || null,
+    scheduledTime: item.scheduledTime ?? item.scheduled_time ?? null,
+    fixedStartTime: item.fixedStartTime ?? item.fixed_start_time ?? null,
+    canDispatch: item.canDispatch !== undefined ? item.canDispatch : item.can_dispatch,
+    canDelete: item.canDelete !== undefined ? item.canDelete : item.can_delete,
+    deleteBlockedReason: item.deleteBlockedReason || item.delete_blocked_reason || '',
     lastExecuteStatus: item.lastExecuteStatus ?? item.last_execute_status,
     lastEuaTaskId: item.lastEuaTaskId || item.last_eua_task_id || '',
     lastTaskName: item.lastTaskName || item.last_task_name || '',
@@ -318,7 +345,7 @@ function normalizePlanRow (item: any) {
 }
 
 async function submitPlan () {
-  if (saving.value || optionsLoading.value || optionsError.value || selectionWarning.value) return
+  if (saving.value || actionLoading.value || editingSnapshot.value?.planSource === 'PATROL' || optionsLoading.value || optionsError.value || selectionWarning.value) return
   if (!await planFormRef.value?.validate().catch(() => false)) return
   const error = selectionError(pointGroups.value, planForm.pointIds)
   if (error) {
@@ -340,51 +367,120 @@ async function submitPlan () {
       planDialogVisible.value = false
       getPlan()
     } else {
-      ElMessage.error(res.message || '保存失败')
+      ElMessage.error(actionError(res, '保存失败'))
     }
-  } catch {
-    ElMessage.error('保存失败，请稍后重试')
+  } catch (error) {
+    ElMessage.error(actionError(error, '保存失败，请稍后重试'))
   } finally {
     saving.value = false
   }
 }
 
 async function executePlan (row: any) {
-  if (!hasPlanPoints(row) || executingIds.value.includes(row.id)) return
+  if (!canExecute(row) || actionLoading.value || saving.value || loading.value) return
+  const executionId = row.executionId
+  actionLoading.value = true
   try {
-    await ElMessageBox.confirm(`确定立即执行计划“${row.planName}”吗？`, '提示', { type: 'warning' })
-  } catch { return }
-  executingIds.value.push(row.id)
-  try {
-    const res = await executeEuaPlan(row.id)
-    if (res.code === 0 && res.data?.success) {
+    try {
+      await ElMessageBox.confirm(`确定下发计划“${row.planName}”的任务吗？${row.planSource === 'PATROL' ? '本操作提前消费原定时安排，到点不会重复下发。' : ''}`, '下发任务', { type: 'warning' })
+    } catch { return }
+    executingIds.value.push(row.id)
+    console.info('EUA计划：开始下发任务', row.id)
+    const res = row.planSource === 'PATROL' ? await executeEuaPatrolPlan(row.id, executionId) : await executeEuaPlan(row.id)
+    const success = row.planSource === 'PATROL'
+      ? ['DISPATCHED', 'REPORTING', 'COMPLETED'].includes(res.data?.status) && !!res.data?.euaTaskId
+      : res.data?.success === true
+    if (res.code === 0 && success) {
       ElMessage.success('任务已下发EUA平台')
-      getPlan()
     } else {
-      ElMessage.error(res.data?.responseMsg || res.message || '任务下发失败')
+      ElMessage.error(res.data?.responseMsg || actionError(res, '任务下发失败或状态待确认，请刷新后核实，勿重复下发'))
     }
-  } catch {
-    ElMessage.error('任务下发失败，请稍后重试')
+    await getPlan()
+  } catch (error) {
+    ElMessage.error(actionError(error, '任务下发失败，请刷新后核实'))
+    await getPlan()
   } finally {
     executingIds.value = executingIds.value.filter(id => id !== row.id)
+    actionLoading.value = false
   }
 }
 
+function canExecute (row: EuaPlanRow) {
+  if (actionLoading.value || saving.value || loading.value) return false
+  return row.planSource === 'PATROL'
+    ? row.canDispatch === true && !!row.executionId && row.upperState === 0 && !['UNKNOWN', 'COMPLETED', 'DISPATCHED', 'REPORTING'].includes(row.executionStatus || '')
+    : hasPlanPoints(row)
+}
+
+function formatSchedule (row: EuaPlanRow) {
+  if (row.planSource !== 'PATROL') return '-'
+  const raw = row.fixedStartTime ?? row.scheduledTime
+  if (raw == null || raw === '') return '-'
+  const date = new Date(Number(raw))
+  if (!Number.isFinite(date.getTime())) return '-'
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
+
+function upperStateText (row: EuaPlanRow) {
+  if (row.planSource !== 'PATROL') return '-'
+  return row.upperState === 0 ? '启用' : row.upperState === 1 ? '停用' : row.upperState === 2 ? '删除' : '未关联'
+}
+
+async function togglePatrol (row: EuaPlanRow) {
+  if (actionLoading.value || loading.value || saving.value || row.planSource !== 'PATROL' || ![0, 1].includes(row.upperState as number)) return
+  const state = row.upperState === 0 ? 1 : 0
+  actionLoading.value = true
+  try {
+    try {
+      await ElMessageBox.confirm(`确定${state === 0 ? '启用' : '停用'}此上级计划吗？变更立即提交，仅影响未开始的安排，不停止正在进行的飞行。`, '上级计划状态', { type: 'warning' })
+    } catch { return }
+    console.info('EUA计划：变更上级状态', row.id, state)
+    const res = await setEuaPatrolState(row.id, state)
+    if (res.code === 0) ElMessage.success('上级计划状态已更新')
+    else ElMessage.error(actionError(res, '状态更新失败'))
+    await getPlan()
+  } catch (error) {
+    ElMessage.error(actionError(error, '状态更新失败'))
+    await getPlan()
+  } finally { actionLoading.value = false }
+}
+
 async function removePlan (row: any) {
+  await deletePlans([row.id], false)
+}
+
+async function removePlans () {
+  await deletePlans([...selectedPlanIds.value], true)
+}
+
+function selectPlans (rows: EuaPlanRow[]) {
+  selectedPlanIds.value = loading.value ? [] : rows.map(row => row.id)
+}
+
+async function deletePlans (ids: number[], batch: boolean) {
+  if (actionLoading.value || saving.value || loading.value || !ids.length) return
+  if (ids.length > 100) { ElMessage.warning('批量删除最多100条'); return }
+  actionLoading.value = true
   try {
-    await ElMessageBox.confirm(`确定删除计划“${row.planName}”吗？`, '提示', { type: 'warning' })
-  } catch { return }
-  try {
-    const res = await deleteEuaPlan(row.id)
+    try {
+      await ElMessageBox.confirm('是否确定删除？', '提示', { type: 'warning' })
+    } catch { return }
+    console.info('EUA计划：删除选定计划', ids)
+    const res = batch ? await deleteEuaPlansBatch(ids) : await deleteEuaPlan(ids[0])
     if (res.code === 0) {
-      ElMessage.success('删除成功')
-      getPlan()
+      if (batch) {
+        if (batchDeleteSucceeded(res.data, ids.length)) ElMessage.success('删除成功')
+        else ElMessage.error('删除失败')
+      } else ElMessage.success('删除成功')
     } else {
-      ElMessage.error(res.message || '删除失败')
+      ElMessage.error('删除失败')
     }
-  } catch {
-    ElMessage.error('删除失败，请稍后重试')
-  }
+    await getPlan()
+  } catch (error) {
+    ElMessage.error('删除失败')
+    await getPlan()
+  } finally { actionLoading.value = false }
 }
 
 onMounted(() => {
