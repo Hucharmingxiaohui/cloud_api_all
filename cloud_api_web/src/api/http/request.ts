@@ -2,6 +2,7 @@ import axios from 'axios'
 import { uuidv4 } from '/@/utils/uuid'
 import { CURRENT_CONFIG } from './config'
 import { message } from 'ant-design-vue'
+import { ElMessageBox } from 'element-plus'
 import router from '/@/router'
 import { ELocalStorageKey, ERouterName, EUserType } from '/@/types/enums'
 export * from './type'
@@ -37,6 +38,14 @@ instance.interceptors.response.use(
   response => {
     console.info('URL: ' + response.config.baseURL + response.config.url, '\nData: ', response.data, '\nResponse:', response)
     if (response.data.code && response.data.code !== 0) {
+      const reason = response.data.message
+      if (reason === '请充电至65%以上进行安全起飞' || reason === '无法确认无人机实时电量，已拒绝起飞。') {
+        console.warn('起飞电量校验未通过，弹出安全提醒：', reason)
+        ElMessageBox.alert(reason, '无法起飞', {
+          type: 'warning',
+          confirmButtonText: '知道了',
+        }).catch(() => {})
+      }
       // message.error(response.data.message)
     }
     return response

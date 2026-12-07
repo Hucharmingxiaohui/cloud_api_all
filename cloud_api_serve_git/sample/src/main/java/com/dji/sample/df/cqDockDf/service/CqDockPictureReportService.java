@@ -207,6 +207,14 @@ public class CqDockPictureReportService {
             log.warn("EUA MQTT图片任务记录不存在，忽略: topic={}, euaTaskId={}, kept=0, ignored=1", topic, euaTaskId);
             return;
         }
+        String pushedBusinessId = firstText(picture, "businessId", "business_id");
+        if (StringUtils.hasText(pushedBusinessId)
+                && !Objects.equals(pushedBusinessId, record.getBusinessId())
+                && !Objects.equals(pushedBusinessId, record.getEuaBusinessId())) {
+            log.warn("EUA MQTT图片业务号与执行不匹配，拒绝跨任务写入: taskCode={}, euaBusinessId={}, euaTaskId={}, pushedBusinessId={}",
+                    record.getBusinessId(), record.getEuaBusinessId(), euaTaskId, pushedBusinessId);
+            return;
+        }
         String taskCode = record.getBusinessId();
         String taskName = record.getTaskName();
         Set<String> allowedPointCodes = loadAllowedPointCodes(record);
@@ -254,7 +262,9 @@ public class CqDockPictureReportService {
         // A manual resubmission may have replaced requestId while this callback waited.
         row = cqDockTaskPictureMapper.selectOne(new LambdaQueryWrapper<CqDockTaskPictureEntity>()
                 .eq(CqDockTaskPictureEntity::getRequestId, requestId).last("LIMIT 1"));
-        if (row == null || findTaskRecord(row.getEuaTaskId()) == null) return;
+        if (row == null) return;
+        CqDockTaskRecordEntity callbackRecord = findTaskRecord(row.getEuaTaskId());
+        if (callbackRecord == null || !Objects.equals(row.getBusinessId(), callbackRecord.getBusinessId())) return;
         if (!Objects.equals(row.getAnalysisStatus(), ANALYSIS_PENDING)) {
             log.info("CQ分析回调图片已有终态，忽略重复回调，不自动重试：requestId={}, status={}", requestId, row.getAnalysisStatus());
             return;
@@ -996,10 +1006,11 @@ public class CqDockPictureReportService {
         } catch (Exception e) {
             entity.setReportStatus(2);
             entity.setReportMsg("EUA图片下载或校验失败");
-            log.warn("EUA图片处理失败: source={}, taskCode={}, euaTaskId={}, type={}",
-                    source, taskCode, euaTaskId, e.getClass().getSimpleName());
+            log.warn("EUA图片处理失败: source={}, taskCode={}, euaTaskId={}, pictureId={}, pointId={}, pictureName={}, type={}",
+                    source, taskCode, euaTaskId, pictureId, entity.getPointId(), pictureName,
+                    e.getClass().getSimpleName(), e);
             cqDockTaskPictureMapper.updateById(entity);
-            throw new IllegalStateException("EUA图片保存失败");
+            throw new IllegalStateException("EUA图片保存失败", e);
         }
         entity.setUpdateTime(new Date());
         cqDockTaskPictureMapper.updateById(entity);
@@ -1155,7 +1166,7 @@ public class CqDockPictureReportService {
             throw new java.io.IOException("EUA图片大小无效");
         try (javax.imageio.stream.ImageInputStream input = javax.imageio.ImageIO.createImageInputStream(file.toFile())) {
             java.util.Iterator<javax.imageio.ImageReader> readers = javax.imageio.ImageIO.getImageReaders(input);
-            if (!readers.hasNext()) throw new java.io.IOException("EUA图片格式无效");
+            if (!readers.hasNext()) throw new java.io.IOException("EUA图片格式无效：文件头=" + fileHeadHex(file));
             javax.imageio.ImageReader reader = readers.next();
             try {
                 String format = reader.getFormatName();
@@ -1174,6 +1185,19 @@ public class CqDockPictureReportService {
                 if (image == null || warning[0]) throw new java.io.IOException("EUA图片数据不完整");
                 image.flush();
             } finally { reader.dispose(); }
+        }
+    }
+
+    private static String fileHeadHex(Path file) {
+        byte[] head = new byte[16];
+        try (java.io.InputStream input = Files.newInputStream(file, java.nio.file.StandardOpenOption.READ)) {
+            int count = input.read(head);
+            if (count <= 0) return "<空文件>";
+            StringBuilder value = new StringBuilder(count * 2);
+            for (int i = 0; i < count; i++) value.append(String.format("%02X", head[i] & 0xFF));
+            return value.toString();
+        } catch (Exception e) {
+            return "<读取失败:" + e.getClass().getSimpleName() + ">";
         }
     }
 

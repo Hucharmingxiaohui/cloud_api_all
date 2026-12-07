@@ -29,6 +29,11 @@ public class CqDockProperties {
 
     private String taskStatusPath = "/machineNest/noauth/third/task/status";
 
+    /**
+     * 文件下载接口路径；未配置时按图片列表接口前缀推导。
+     */
+    private String fileDownloadPath = "";
+
     private String pictureLocalPath = "/ftpdir/admin_files/eua-picture/";
 
     /** EUA巡视报告及生成状态的独立存储目录。 */

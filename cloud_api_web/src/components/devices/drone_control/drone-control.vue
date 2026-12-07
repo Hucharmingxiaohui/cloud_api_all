@@ -1307,7 +1307,7 @@ async function onOneKeyTakeoff () {
   missionState.value = 'takingOff'
   try {
     console.info(`[一键起飞] 机巢=${props.sn}，目标悬停椭球高=${dockHeight}+10=${targetHeight}米（WGS84，相对机巢10米，非离地高度），安全起飞高度=25米，指点飞行高度=25米（均相对机场起飞点）`)
-    await takeoffToPoint(props.sn, {
+    const accepted = await takeoffToPoint(props.sn, {
       target_latitude: home.lat,
       target_longitude: home.lng,
       target_height: targetHeight,
@@ -1321,6 +1321,10 @@ async function onOneKeyTakeoff () {
       commander_flight_mode: ECommanderFlightMode.SETTING,
       commander_flight_height: 25,
     })
+    if (!accepted) {
+      missionState.value = 'idle'
+      return
+    }
     message.success('已起飞并前往机巢上空悬停')
     missionState.value = 'hovering'
   } catch (e) {

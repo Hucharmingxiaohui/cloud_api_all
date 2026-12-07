@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.Map;
 import java.util.HashMap;
+import java.util.UUID;
 
 @Slf4j
 @Service
@@ -43,6 +44,8 @@ public class CqDockTaskDispatchService {
     private CqEuaRoutePointService cqEuaRoutePointService;
     @Resource
     private CqDockInfraredMockScenario infraredMockScenario;
+    @Resource
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     public CqDockTaskDispatchResult dispatchPlanPoints(String snapshot, String subCode, String expectedRouteId,
                                                        String expectedRouteName, String taskCode,
@@ -57,6 +60,39 @@ public class CqDockTaskDispatchService {
     public CqDockTaskDispatchResult dispatchByBay(String bayId, String taskCode, String taskName,
                                                   String fixedStartTime, boolean reportToPatrol) {
         return dispatchByBay(bayId, taskCode, taskName, fixedStartTime, reportToPatrol, null);
+    }
+
+    /** Controller/legacy直传统一进入记录化派发，禁止绕过本地记录直接调用下级。 */
+    public CqApiResponse dispatchDirect(CqAssignTaskRequest incoming) {
+        if (incoming == null || !StringUtils.hasText(incoming.getBusinessId())
+                || !StringUtils.hasText(incoming.getRouteId())) {
+            throw new IllegalArgumentException("businessId和routeId不能为空");
+        }
+        CqDockTaskRecordEntity record = saveTaskRecord(incoming.getBusinessId(), incoming.getTaskName(), null,
+                incoming.getRouteId(), null, null, "待下发", null, false, false, null, null);
+        String euaBusinessId = ensureEuaBusinessId(record);
+        CqAssignTaskRequest request = new CqAssignTaskRequest();
+        request.setTaskName(incoming.getTaskName());
+        request.setBusinessId(euaBusinessId);
+        request.setRouteId(incoming.getRouteId());
+        request.setDeviceIdList(incoming.getDeviceIdList());
+        log.info("EUA直传统一派发: taskCode={}, euaBusinessId={}, recordId={}",
+                record.getBusinessId(), euaBusinessId, record.getId());
+        CqApiResponse response = sendOnce(record, request);
+        boolean success = response != null && (Boolean.TRUE.equals(response.getSuccess()) || Objects.equals(response.getCode(), 200));
+        String euaTaskId = extractEuaTaskId(response);
+        updateTaskRecord(record, response, success, euaTaskId, response == null ? "EUA接口无响应" : response.getMsg());
+        if (success) {
+            cqDockTaskStatusHandler.startMonitoring(record.getId(), record.getBusinessId(), record.getTaskName(),
+                    euaBusinessId, euaTaskId, null, false);
+            log.info("EUA直传下发成功: taskCode={}, euaBusinessId={}, recordId={}, euaTaskId={}",
+                    record.getBusinessId(), euaBusinessId, record.getId(), euaTaskId);
+        } else {
+            log.warn("EUA直传下发失败: taskCode={}, euaBusinessId={}, recordId={}, euaTaskId={}, msg={}",
+                    record.getBusinessId(), euaBusinessId, record.getId(), euaTaskId,
+                    response == null ? null : response.getMsg());
+        }
+        return response;
     }
 
     public CqDockTaskDispatchResult dispatchByBay(String bayId, String taskCode, String taskName,
@@ -75,17 +111,18 @@ public class CqDockTaskDispatchService {
             return CqDockTaskDispatchResult.failed(taskCode, taskName, bayId, null, msg);
         }
 
+        CqDockTaskRecordEntity record = saveTaskRecord(taskCode, taskName, bayId, routeId, null, null,
+                "待下发", null, false, reportToPatrol, null, subCode);
+        String euaBusinessId = ensureEuaBusinessId(record);
         CqAssignTaskRequest request = new CqAssignTaskRequest();
         request.setTaskName(taskName);
-        request.setBusinessId(taskCode);
+        request.setBusinessId(euaBusinessId);
         request.setRouteId(routeId);
         log.info("EUA任务准备调用下级任务下发: taskCode={}, bayId={}, routeId={}, request={}",
                 taskCode, bayId, routeId, JSONObject.toJSONString(request));
 
         infraredMockScenario.validateDispatch(routeId, subCode);
-        CqDockTaskRecordEntity record = saveTaskRecord(taskCode, taskName, bayId, routeId, null, null,
-                "待下发", null, false, reportToPatrol, null, subCode);
-        CqApiResponse response = cqDockApiService.assignTask(request);
+        CqApiResponse response = sendOnce(record, request);
         boolean success = response != null && (Boolean.TRUE.equals(response.getSuccess()) || Objects.equals(response.getCode(), 200));
         String euaTaskId = extractEuaTaskId(response);
         String msg = response == null ? "EUA接口无响应" : response.getMsg();
@@ -102,9 +139,9 @@ public class CqDockTaskDispatchService {
         result.setResponseMsg(msg);
 
         if (success) {
-            log.info("EUA任务下发成功: taskCode={}, bayId={}, routeId={}, euaTaskId={}, reportToPatrol={}",
-                    taskCode, bayId, routeId, euaTaskId, reportToPatrol);
-            cqDockTaskStatusHandler.startMonitoring(taskCode, taskName, euaTaskId, fixedStartTime, reportToPatrol);
+            log.info("EUA任务下发成功: taskCode={}, euaBusinessId={}, bayId={}, routeId={}, euaTaskId={}, reportToPatrol={}",
+                    taskCode, euaBusinessId, bayId, routeId, euaTaskId, reportToPatrol);
+            cqDockTaskStatusHandler.startMonitoring(record.getId(), taskCode, taskName, euaBusinessId, euaTaskId, fixedStartTime, reportToPatrol);
         } else {
             log.error("EUA任务下发失败: taskCode={}, bayId={}, routeId={}, code={}, msg={}",
                     taskCode, bayId, routeId, response == null ? null : response.getCode(), msg);
@@ -191,6 +228,22 @@ public class CqDockTaskDispatchService {
     }
 
     public CqDockTaskDispatchResult assignPreparedRecord(CqDockTaskRecordEntity record, String fixedStartTime) {
+        CqDockTaskRecordEntity stored = record.getId() == null ? null : cqDockTaskRecordMapper.selectById(record.getId());
+        if (stored == null) throw new IllegalStateException("EUA准备记录不存在，禁止下发");
+        record = stored;
+        if (!Objects.equals(record.getEuaDispatchStarted(), 0)) {
+            CqDockTaskDispatchResult existing = new CqDockTaskDispatchResult();
+            existing.setTaskCode(record.getBusinessId());
+            existing.setTaskName(record.getTaskName());
+            existing.setRouteId(record.getRouteId());
+            existing.setEuaTaskId(record.getEuaTaskId());
+            existing.setSuccess(Objects.equals(record.getSuccess(), 1));
+            existing.setResponseCode(record.getResponseCode());
+            existing.setResponseMsg("历史或已领取执行记录（含UNKNOWN），不改号、不重新下发；" + record.getResponseMsg());
+            log.warn("EUA重复执行已隔离: taskCode={}, euaBusinessId={}, recordId={}, euaTaskId={}",
+                    record.getBusinessId(), record.getEuaBusinessId(), record.getId(), record.getEuaTaskId());
+            return existing;
+        }
         String taskCode = record.getBusinessId();
         String taskName = record.getTaskName();
         String routeId = record.getRouteId();
@@ -198,14 +251,14 @@ public class CqDockTaskDispatchService {
         boolean reportToPatrol = !Objects.equals(record.getReportToPatrol(), 0);
         CqAssignTaskRequest request = new CqAssignTaskRequest();
         request.setTaskName(taskName);
-        request.setBusinessId(taskCode);
+        String euaBusinessId = ensureEuaBusinessId(record);
+        request.setBusinessId(euaBusinessId);
         request.setRouteId(routeId);
         CqApiResponse response;
         try {
-            response = cqDockApiService.assignTask(request);
+            response = sendOnce(record, request);
         } catch (Exception e) {
-            log.error("EUA点位任务下发异常: taskCode={}, pointCodes={}", taskCode, snapshot, e);
-            updateTaskRecord(record, null, false, null, e.getMessage());
+            log.error("EUA点位任务下发未确认，禁止自动重发: taskCode={}, euaBusinessId={}, pointCodes={}", taskCode, euaBusinessId, snapshot, e);
             return CqDockTaskDispatchResult.failed(taskCode, taskName, null, routeId, e.getMessage());
         }
         boolean success = response != null && (Boolean.TRUE.equals(response.getSuccess()) || Objects.equals(response.getCode(), 200));
@@ -221,7 +274,7 @@ public class CqDockTaskDispatchService {
         result.setResponseCode(response == null ? null : response.getCode());
         result.setResponseMsg(msg);
         if (success) {
-            cqDockTaskStatusHandler.startMonitoring(taskCode, taskName, euaTaskId, fixedStartTime, reportToPatrol);
+            cqDockTaskStatusHandler.startMonitoring(record.getId(), taskCode, taskName, euaBusinessId, euaTaskId, fixedStartTime, reportToPatrol);
         }
         return result;
     }
@@ -277,6 +330,30 @@ public class CqDockTaskDispatchService {
         return response.getData().getString("taskId");
     }
 
+    private String ensureEuaBusinessId(CqDockTaskRecordEntity record) {
+        if (record.getId() == null || !StringUtils.hasText(record.getEuaBusinessId())) {
+            throw new IllegalStateException("历史或未持久化EUA记录禁止补号、重新下发，请人工核验");
+        }
+        return record.getEuaBusinessId();
+    }
+
+    private CqApiResponse sendOnce(CqDockTaskRecordEntity record, CqAssignTaskRequest request) {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("EUA准备事务尚未提交，禁止调用下级");
+        }
+        org.springframework.transaction.support.TransactionTemplate claim =
+                new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        claim.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        Boolean claimed = claim.execute(status -> cqDockTaskRecordMapper.claimDispatch(record.getId(),
+                record.getEuaBusinessId()) == 1);
+        if (!Boolean.TRUE.equals(claimed)) {
+            throw new IllegalStateException("EUA记录已领取、历史或结果UNKNOWN，禁止重复下发，请人工核验");
+        }
+        log.info("EUA调用意图已提交，开始下发: taskCode={}, euaBusinessId={}, recordId={}",
+                record.getBusinessId(), record.getEuaBusinessId(), record.getId());
+        return cqDockApiService.assignTask(request);
+    }
+
     private CqDockTaskRecordEntity saveTaskRecord(String taskCode, String taskName, String bayId, String routeId,
                                 String euaTaskId, Integer responseCode, String responseMsg,
                                 String rawResponse, boolean success, boolean reportToPatrol, String pointCodes, String subCode) {
@@ -291,6 +368,9 @@ public class CqDockTaskDispatchService {
         record.setPlanId(planId);
         record.setTaskSource(taskSource);
         record.setBusinessId(taskCode);
+        record.setEuaBusinessId(taskCode != null && taskCode.matches("[0-9a-fA-F]{32}")
+                ? taskCode : UUID.randomUUID().toString().replace("-", ""));
+        record.setEuaDispatchStarted(0);
         record.setSubCode(subCode);
         record.setTaskName(taskName);
         record.setBayId(bayId);
@@ -305,7 +385,10 @@ public class CqDockTaskDispatchService {
         Date now = new Date();
         record.setCreateTime(now);
         record.setUpdateTime(now);
-        int inserted = cqDockTaskRecordMapper.insert(record);
+        org.springframework.transaction.support.TransactionTemplate persistence =
+                new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        persistence.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRED);
+        Integer inserted = persistence.execute(status -> cqDockTaskRecordMapper.insert(record));
         if (inserted != 1) {
             throw new IllegalStateException("EUA任务记录保存失败");
         }

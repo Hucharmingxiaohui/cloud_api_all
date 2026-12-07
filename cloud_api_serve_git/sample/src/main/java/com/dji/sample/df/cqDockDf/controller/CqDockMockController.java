@@ -97,7 +97,9 @@ public class CqDockMockController {
         String id = "mock-task-" + UUID.randomUUID();
         if (infraredMockScenario.matches(request.getRouteId(), CqDockInfraredMockScenario.STATION)) {
             CqDockTaskRecordEntity record = taskRecordMapper.selectOne(new LambdaQueryWrapper<CqDockTaskRecordEntity>()
-                    .eq(CqDockTaskRecordEntity::getBusinessId, request.getBusinessId())
+                    .and(w -> w.eq(CqDockTaskRecordEntity::getEuaBusinessId, request.getBusinessId())
+                            .or(old -> old.isNull(CqDockTaskRecordEntity::getEuaBusinessId)
+                                    .eq(CqDockTaskRecordEntity::getBusinessId, request.getBusinessId())))
                     .eq(CqDockTaskRecordEntity::getRouteId, request.getRouteId())
                     .orderByDesc(CqDockTaskRecordEntity::getId).last("LIMIT 1"));
             String registered = record == null ? null : infraredMockScenario.register(request.getRouteId(), record.getSubCode());

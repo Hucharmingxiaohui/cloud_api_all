@@ -44,7 +44,7 @@ public class CqDockController {
     @PostMapping("/task/assign")
     public CqApiResponse assignTask(@RequestBody CqAssignTaskRequest request) {
         log.info("[cq-dock] controller assignTask body={}", request);
-        return cqDockApiService.assignTask(request);
+        return cqDockTaskDispatchService.dispatchDirect(request);
     }
 
     /**

@@ -52,6 +52,10 @@ import java.util.stream.Collectors;
 @Slf4j
 public class SDKDeviceService extends AbstractDeviceService {
 
+    static boolean shouldReturnHome(Integer capacityPercent) {
+        return capacityPercent != null && capacityPercent >= 0 && capacityPercent <= 15;
+    }
+
     @Autowired
     private IDeviceRedisService deviceRedisService;
 
@@ -180,6 +184,7 @@ public class SDKDeviceService extends AbstractDeviceService {
         }
 
         deviceRedisService.setDeviceOnline(device);
+        recordDockDroneBattery(from, request.getData());
         fillDockOsd(from, request.getData());
 
         deviceService.pushOsdDataToWeb(device.getWorkspaceId(), BizCodeEnum.DOCK_OSD, from, request.getData());
@@ -292,7 +297,7 @@ public class SDKDeviceService extends AbstractDeviceService {
         deviceRedisService.setDeviceOnline(device);
         deviceRedisService.setDeviceOsd(from, request.getData());
         String dockSN = request.getGateway();
-        Integer capacityPercent = request.getData().getBattery().getCapacityPercent();
+        Integer capacityPercent = request.getData().getBattery() == null ? null : request.getData().getBattery().getCapacityPercent();
         DroneMonitoringEntity droneMonitoringEntity = droneMonitoringEntityMapper.selectOne(
                 new LambdaQueryWrapper<DroneMonitoringEntity>()
                         .orderByDesc(DroneMonitoringEntity::getId)
@@ -306,9 +311,11 @@ public class SDKDeviceService extends AbstractDeviceService {
             droneMonitoringEntity1.setBatteryLevel(String.valueOf(capacityPercent));
             droneMonitoringEntityMapper.insert(droneMonitoringEntity1);
         }
-        if(capacityPercent<=30){
+        if (shouldReturnHome(capacityPercent)) {
             abstractWaylineService.returnHome(SDKManager.getDeviceSDK(dockSN));
-            log.info("电量已小于30%触发返航");
+            log.info("无人机电量不高于15%触发返航：capacityPercent={}", capacityPercent);
+        } else if (capacityPercent == null || capacityPercent < 0 || capacityPercent > 100) {
+            log.warn("无人机电量缺失或非法，不能确认电量，不自动触发返航：dockSn={}, capacityPercent={}", dockSN, capacityPercent);
         }
 //        log.info("进入无人机osd上报---");
 //       ===== 直播开启逻辑改造开始 =====
@@ -695,6 +702,15 @@ public class SDKDeviceService extends AbstractDeviceService {
         if (Objects.nonNull(dock.getDrcState()) ) {
             oldDock.setDrcState(dock.getDrcState());
             deviceRedisService.setDeviceOsd(dockSn, oldDock);
+        }
+    }
+
+    private void recordDockDroneBattery(String dockSn, OsdDock dock) {
+        if (dock == null || dock.getDroneChargeState() == null) return;
+        Integer capacity = dock.getDroneChargeState().getCapacityPercent();
+        deviceRedisService.setDockDroneBatteryCapacity(dockSn, capacity);
+        if (capacity != null && (capacity < 0 || capacity > 100)) {
+            log.warn("机巢无人机电量上报非法，已使专用缓存失效：dockSn={}, source=drone_charge_state.capacity_percent, capacityPercent={}", dockSn, capacity);
         }
     }
 }

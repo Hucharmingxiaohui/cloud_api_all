@@ -117,24 +117,33 @@ public class CqDockTaskStatusHandler {
     }
 
     public void startMonitoring(String taskCode, String taskName, String euaTaskId, String fixedStartTime, boolean reportToPatrol) {
+        startMonitoring(null, taskCode, taskName, null, euaTaskId, fixedStartTime, reportToPatrol);
+    }
+
+    public void startMonitoring(Long recordId, String taskCode, String taskName, String euaBusinessId,
+                                String euaTaskId, String fixedStartTime, boolean reportToPatrol) {
         if (!StringUtils.hasText(euaTaskId)) {
             log.warn("EUA任务下发成功但未返回taskId，无法启动状态查询: taskCode={}", taskCode);
             return;
         }
         Map<String, String> detail = new HashMap<>();
+        String monitorKey = recordId == null ? taskCode : "record:" + recordId;
+        detail.put("taskCode", taskCode);
         detail.put("taskName", taskName);
+        detail.put("recordId", recordId == null ? "" : String.valueOf(recordId));
+        detail.put("euaBusinessId", euaBusinessId == null ? "" : euaBusinessId);
         detail.put("euaTaskId", euaTaskId);
         detail.put("fixedStartTime", fixedStartTime);
         detail.put("reportToPatrol", String.valueOf(reportToPatrol));
         detail.put("lastState", "");
         detail.put("lastProgress", "");
-        redisUtils.sSet(MONITOR_SET, taskCode);
-        redisUtils.add(MONITOR_HASH + ":" + taskCode, detail);
-        redisUtils.expire(MONITOR_HASH + ":" + taskCode, 2 * 60 * 60L);
+        redisUtils.sSet(MONITOR_SET, monitorKey);
+        redisUtils.add(MONITOR_HASH + ":" + monitorKey, detail);
+        redisUtils.expire(MONITOR_HASH + ":" + monitorKey, 2 * 60 * 60L);
         log.info("开始监控EUA任务状态: taskCode={}, euaTaskId={}, reportToPatrol={}", taskCode, euaTaskId, reportToPatrol);
         try {
             Set<Object> taskCodes = redisUtils.members(MONITOR_SET);
-            Map<Object, Object> storedDetail = redisUtils.getHashEntries(MONITOR_HASH + ":" + taskCode);
+            Map<Object, Object> storedDetail = redisUtils.getHashEntries(MONITOR_HASH + ":" + monitorKey);
             log.info("EUA任务状态监控已写入Redis: monitorSetSize={}, taskCode={}, detailKeys={}",
                     taskCodes == null ? 0 : taskCodes.size(), taskCode, storedDetail == null ? null : storedDetail.keySet());
         } catch (Exception e) {
@@ -160,15 +169,16 @@ public class CqDockTaskStatusHandler {
         }
     }
 
-    private void processTaskStatus(String taskCode) {
-        Map<Object, Object> raw = redisUtils.getHashEntries(MONITOR_HASH + ":" + taskCode);
+    private void processTaskStatus(String monitorKey) {
+        Map<Object, Object> raw = redisUtils.getHashEntries(MONITOR_HASH + ":" + monitorKey);
         if (raw == null || raw.isEmpty()) {
-            log.warn("EUA任务状态监控详情不存在，移除监控任务: taskCode={}, hashKey={}", taskCode, MONITOR_HASH + ":" + taskCode);
-            redisUtils.remove(MONITOR_SET, taskCode);
+            log.warn("EUA任务状态监控详情不存在，移除监控任务: monitorKey={}", monitorKey);
+            redisUtils.remove(MONITOR_SET, monitorKey);
             return;
         }
 
         Map<String, String> detail = toStringMap(raw);
+        String taskCode = detail.getOrDefault("taskCode", monitorKey);
         String euaTaskId = detail.get("euaTaskId");
         if (!StringUtils.hasText(euaTaskId)) {
             log.warn("EUA任务状态监控缺少euaTaskId，跳过本轮查询: taskCode={}, detail={}", taskCode, detail);
@@ -177,18 +187,18 @@ public class CqDockTaskStatusHandler {
         java.util.concurrent.locks.Lock lock = cqDockPictureReportService.taskLock(euaTaskId, taskCode);
         lock.lock();
         try {
-            if (cqDockTaskRecordMapper.selectCount(new LambdaQueryWrapper<CqDockTaskRecordEntity>()
-                    .eq(CqDockTaskRecordEntity::getBusinessId, taskCode)
+            Long recordId = parseLong(detail.get("recordId"));
+            if (recordId != null && cqDockTaskRecordMapper.selectCount(new LambdaQueryWrapper<CqDockTaskRecordEntity>()
+                    .eq(CqDockTaskRecordEntity::getId, recordId)
                     .eq(CqDockTaskRecordEntity::getEuaTaskId, euaTaskId)) != 1) {
-                removeMonitoring(taskCode);
+                removeMonitorKey(monitorKey);
                 log.info("EUA监控任务记录不存在或不唯一，忽略旧监控：taskCode={}", taskCode);
                 return;
             }
-            redisUtils.expire(MONITOR_HASH + ":" + taskCode, 2 * 60 * 60L);
+            redisUtils.expire(MONITOR_HASH + ":" + monitorKey, 2 * 60 * 60L);
             com.dji.sample.df.cqDockDf.controller.CqDockMockController mock = mockController == null ? null : mockController.getIfAvailable();
             if (mock != null && mock.isMissingInternalTask(euaTaskId)) {
-                redisUtils.remove(MONITOR_SET, taskCode);
-                redisUtils.delete(MONITOR_HASH + ":" + taskCode);
+                removeMonitorKey(monitorKey);
                 log.warn("EUA内部mock任务重启后已失效，停止状态监控，不重新下发：taskCode={}, euaTaskId={}", taskCode, euaTaskId);
                 return;
             }
@@ -203,6 +213,11 @@ public class CqDockTaskStatusHandler {
             }
 
             JSONObject data = response.getData();
+            if (data == null || !Objects.equals(euaTaskId, data.getString("taskId"))) {
+                log.warn("EUA状态响应任务ID不匹配，忽略: taskCode={}, euaBusinessId={}, euaTaskId={}",
+                        taskCode, detail.get("euaBusinessId"), euaTaskId);
+                return;
+            }
             String euaStatus = extractStatus(data);
             String mappedState = mapEuaState(euaStatus);
             if (mappedState == null) {
@@ -210,9 +225,11 @@ public class CqDockTaskStatusHandler {
                 return;
             }
             int progress = extractProgress(data, mappedState);
-            CqDockTaskRecordEntity record = cqDockTaskRecordMapper.selectOne(new LambdaQueryWrapper<CqDockTaskRecordEntity>()
-                    .eq(CqDockTaskRecordEntity::getBusinessId, taskCode)
-                    .eq(CqDockTaskRecordEntity::getEuaTaskId, euaTaskId));
+            CqDockTaskRecordEntity record = recordId == null
+                    ? cqDockTaskRecordMapper.selectOne(new LambdaQueryWrapper<CqDockTaskRecordEntity>()
+                    .eq(CqDockTaskRecordEntity::getBusinessId, taskCode).eq(CqDockTaskRecordEntity::getEuaTaskId, euaTaskId))
+                    : cqDockTaskRecordMapper.selectOne(new LambdaQueryWrapper<CqDockTaskRecordEntity>()
+                    .eq(CqDockTaskRecordEntity::getId, recordId).eq(CqDockTaskRecordEntity::getEuaTaskId, euaTaskId));
             if (record == null || !Objects.equals(taskCode, record.getBusinessId())
                     || !Objects.equals(euaTaskId, record.getEuaTaskId())) {
                 log.warn("EUA任务历史不完整，缺少匹配的任务记录，跳过上报: taskCode={}, euaTaskId={}", taskCode, euaTaskId);
@@ -242,8 +259,8 @@ public class CqDockTaskStatusHandler {
                         detail.get("fixedStartTime"), euaStatus, record.getSubCode());
             }
             log.info("准备更新EUA任务状态监控进度: taskCode={}, mappedState={}, progress={}", taskCode, mappedState, progress);
-            redisUtils.addOneValue(MONITOR_HASH + ":" + taskCode, "lastState", mappedState);
-            redisUtils.addOneValue(MONITOR_HASH + ":" + taskCode, "lastProgress", String.valueOf(progress));
+            redisUtils.addOneValue(MONITOR_HASH + ":" + monitorKey, "lastState", mappedState);
+            redisUtils.addOneValue(MONITOR_HASH + ":" + monitorKey, "lastProgress", String.valueOf(progress));
             log.info("EUA任务状态监控进度更新完成: taskCode={}, mappedState={}, progress={}", taskCode, mappedState, progress);
 
             if (isTerminalEuaStatus(euaStatus)) {
@@ -264,8 +281,7 @@ public class CqDockTaskStatusHandler {
                 if (!reportToPatrol || record.getPlanId() != null) {
                     updateEuaPlanExecuteStatus(record, success, message);
                 }
-                redisUtils.remove(MONITOR_SET, taskCode);
-                redisUtils.delete(MONITOR_HASH + ":" + taskCode);
+                removeMonitorKey(monitorKey);
                 log.info("EUA任务已结束，停止状态监控: taskCode={}, euaTaskId={}, euaStatus={}, state={}",
                         taskCode, euaTaskId, euaStatus, mappedState);
             }
@@ -275,6 +291,15 @@ public class CqDockTaskStatusHandler {
     }
 
     public void removeMonitoring(String taskCode) {
+        Set<Object> keys = redisUtils.members(MONITOR_SET);
+        if (keys != null) for (Object key : keys) {
+            Map<Object, Object> detail = redisUtils.getHashEntries(MONITOR_HASH + ":" + key);
+            if (detail != null && Objects.equals(taskCode, detail.get("taskCode"))) removeMonitorKey(key.toString());
+        }
+        removeMonitorKey(taskCode);
+    }
+
+    private void removeMonitorKey(String taskCode) {
         redisUtils.remove(MONITOR_SET, taskCode);
         redisUtils.delete(MONITOR_HASH + ":" + taskCode);
         Set<Object> members = redisUtils.members(MONITOR_SET);
@@ -292,6 +317,11 @@ public class CqDockTaskStatusHandler {
             }
         }
         return result;
+    }
+
+    private Long parseLong(String value) {
+        try { return StringUtils.hasText(value) ? Long.valueOf(value) : null; }
+        catch (NumberFormatException ignored) { return null; }
     }
 
     private void updateEuaPlanExecuteStatus(CqDockTaskRecordEntity record, boolean success, String message) {

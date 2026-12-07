@@ -118,7 +118,7 @@ public class CqEuaTaskReportService implements AutoCloseable {
         if (business == null && eua == null) throw error(HttpStatus.BAD_REQUEST, "任务编码或EUA任务ID不能为空");
         QueryWrapper<CqDockTaskRecordEntity> query = new QueryWrapper<>();
         if (business != null) query.eq("business_id", business);
-        else query.eq("eua_task_id", eua);
+        if (eua != null) query.eq("eua_task_id", eua);
         List<CqDockTaskRecordEntity> rows = records.selectList(query);
         if (rows.isEmpty()) throw error(HttpStatus.NOT_FOUND, "任务记录不存在");
         if (rows.size() != 1) throw error(HttpStatus.CONFLICT, "任务标识不唯一");
@@ -141,7 +141,8 @@ public class CqEuaTaskReportService implements AutoCloseable {
     private String key(CqDockTaskRecordEntity record) {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
-                    .digest(record.getBusinessId().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    .digest((record.getBusinessId() + (record.getEuaBusinessId() == null
+                            ? "" : ":record:" + record.getId())).getBytes(java.nio.charset.StandardCharsets.UTF_8));
             StringBuilder key = new StringBuilder();
             for (byte b : digest) key.append(String.format("%02x", b & 0xff));
             return key.toString();

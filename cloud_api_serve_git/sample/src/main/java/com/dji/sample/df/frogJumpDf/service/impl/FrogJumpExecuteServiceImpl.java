@@ -8,6 +8,7 @@ import com.dji.sample.df.frogJumpDf.service.FrogJumpExecuteService;
 import com.dji.sample.df.frogJumpDf.service.FrogJumpSnapshotService;
 import com.dji.sample.df.uavCommonHandleDf.handler.JobControlHandler;
 import com.dji.sample.manage.service.IDeviceRedisService;
+import com.dji.sample.manage.service.IDroneBatteryGuardService;
 import com.dji.sample.wayline.model.dto.WaylineJobDTO;
 import com.dji.sample.wayline.model.enums.WaylineJobStatusEnum;
 import com.dji.sample.wayline.service.IWaylineJobService;
@@ -58,6 +59,9 @@ public class FrogJumpExecuteServiceImpl implements FrogJumpExecuteService {
 
     @Autowired
     private IDeviceRedisService deviceRedisService;
+
+    @Autowired
+    private IDroneBatteryGuardService droneBatteryGuardService;
 
     @Autowired
     private IWaylineJobService waylineJobService;
@@ -113,6 +117,9 @@ public class FrogJumpExecuteServiceImpl implements FrogJumpExecuteService {
             log.warn("Frog jump execute blocked: landing dock offline, flightId={}, landingDockSn={}", param.getFlightId(), param.getLandingDockSn());
             return HttpResultResponse.error("Landing dock is offline.");
         }
+
+        HttpResultResponse batteryCheck = droneBatteryGuardService.checkDockDroneBattery(param.getTakeoffDockSn());
+        if (batteryCheck.getCode() != HttpResultResponse.CODE_SUCCESS) return batteryCheck;
 
         try {
             missionThermalPaletteService.beforeExecute(param.getTakeoffDockSn());

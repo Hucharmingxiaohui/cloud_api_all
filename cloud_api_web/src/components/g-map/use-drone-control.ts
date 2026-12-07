@@ -27,7 +27,9 @@ export function useDroneControl () {
     const { code } = await postTakeoffToPoint(sn, body)
     if (code === 0) {
       message.success('Take off successfully')
+      return true
     }
+    return false
   }
 
   return {

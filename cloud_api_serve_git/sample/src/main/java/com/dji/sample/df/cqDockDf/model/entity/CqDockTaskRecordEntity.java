@@ -26,6 +26,14 @@ public class CqDockTaskRecordEntity {
     @TableField("business_id")
     private String businessId;
 
+    /** EUA下级HTTP出站businessId；不改变本地/上级关联的businessId。 */
+    @TableField("eua_business_id")
+    private String euaBusinessId;
+
+    /** NULL为旧记录；0尚未调用；1已领取调用（含结果不确定），禁止自动重发。 */
+    @TableField("eua_dispatch_started")
+    private Integer euaDispatchStarted;
+
     /** 接收任务时的上级Code快照；历史NULL不可从配置或点位反推。 */
     @TableField("sub_code")
     private String subCode;

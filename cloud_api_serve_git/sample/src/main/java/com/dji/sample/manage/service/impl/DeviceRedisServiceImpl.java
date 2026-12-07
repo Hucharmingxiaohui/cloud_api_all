@@ -28,6 +28,7 @@ import java.util.stream.Collectors;
 @Service
 public class DeviceRedisServiceImpl implements IDeviceRedisService, IRawStateCacheService, IOsdCacheService {
 
+    static final int DOCK_DRONE_BATTERY_TTL_SECONDS = RedisConst.DEVICE_ALIVE_SECOND;
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<Map<String, Object>>() {};
 
     @Autowired
@@ -68,6 +69,28 @@ public class DeviceRedisServiceImpl implements IDeviceRedisService, IRawStateCac
     @Override
     public <T> Optional<T> getDeviceOsd(String sn, Class<T> clazz) {
         return Optional.ofNullable(clazz.cast(RedisOpsUtils.get(RedisConst.OSD_PREFIX + sn)));
+    }
+
+    @Override
+    public void setDockDroneBatteryCapacity(String dockSn, Integer capacityPercent) {
+        String key = RedisConst.DOCK_DRONE_BATTERY_PREFIX + dockSn;
+        if (capacityPercent == null) return;
+        if (capacityPercent < 0 || capacityPercent > 100) {
+            RedisOpsUtils.del(key);
+            return;
+        }
+        RedisOpsUtils.setWithExpire(key, capacityPercent, DOCK_DRONE_BATTERY_TTL_SECONDS);
+    }
+
+    @Override
+    public Optional<Integer> getDockDroneBatteryCapacity(String dockSn) {
+        Object value = RedisOpsUtils.get(RedisConst.DOCK_DRONE_BATTERY_PREFIX + dockSn);
+        return value instanceof Number ? Optional.of(((Number) value).intValue()) : Optional.empty();
+    }
+
+    @Override
+    public Boolean delDockDroneBatteryCapacity(String dockSn) {
+        return RedisOpsUtils.del(RedisConst.DOCK_DRONE_BATTERY_PREFIX + dockSn);
     }
 
     @Override
@@ -199,6 +222,7 @@ public class DeviceRedisServiceImpl implements IDeviceRedisService, IRawStateCac
     public void gatewayOffline(String gatewaySn) {
         delDeviceOnline(gatewaySn);
         delDeviceOsd(gatewaySn);
+        delDockDroneBatteryCapacity(gatewaySn);
         delHmsKeysBySn(gatewaySn);
         capacityCameraService.deleteCapacityCameraByDeviceSn(gatewaySn);
     }
@@ -207,6 +231,7 @@ public class DeviceRedisServiceImpl implements IDeviceRedisService, IRawStateCac
     public void subDeviceOffline(String deviceSn) {
         delDeviceOnline(deviceSn);
         delDeviceOsd(deviceSn);
+        delDockDroneBatteryCapacity(deviceSn);
         delHmsKeysBySn(deviceSn);
         capacityCameraService.deleteCapacityCameraByDeviceSn(deviceSn);
     }

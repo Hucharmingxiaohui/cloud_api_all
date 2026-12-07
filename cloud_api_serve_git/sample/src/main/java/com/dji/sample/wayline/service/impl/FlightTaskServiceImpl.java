@@ -16,6 +16,7 @@ import com.dji.sample.df.frogJumpDf.service.FrogJumpExecuteService;
 import com.dji.sample.df.uavCommonHandleDf.handler.JobControlHandler;
 import com.dji.sample.manage.model.dto.DeviceDTO;
 import com.dji.sample.manage.service.IDeviceRedisService;
+import com.dji.sample.manage.service.IDroneBatteryGuardService;
 import com.dji.sample.media.model.MediaFileCountDTO;
 import com.dji.sample.media.service.IMediaRedisService;
 import com.dji.sample.wayline.model.dto.ConditionalWaylineJobKey;
@@ -88,6 +89,9 @@ public class FlightTaskServiceImpl extends AbstractWaylineService implements IFl
 
     @Autowired
     private IDeviceRedisService deviceRedisService;
+
+    @Autowired
+    private IDroneBatteryGuardService droneBatteryGuardService;
 
     @Autowired
     private MissionThermalPaletteService missionThermalPaletteService;
@@ -246,12 +250,14 @@ public class FlightTaskServiceImpl extends AbstractWaylineService implements IFl
             return;
         }
 
+        Integer requestedBattery = param.getMinBatteryCapacity();
+        Integer readyBattery = requestedBattery == null ? 65 : Math.max(65, requestedBattery);
         waylineJob.setConditions(
                 WaylineTaskConditionDTO.builder()
                         .executableConditions(Objects.nonNull(param.getMinStorageCapacity()) ?
                                 new ExecutableConditions().setStorageCapacity(param.getMinStorageCapacity()) : null)
                         .readyConditions(new ReadyConditions()
-                                .setBatteryCapacity(param.getMinBatteryCapacity())
+                                .setBatteryCapacity(readyBattery)
                                 .setBeginTime(beginTime)
                                 .setEndTime(endTime))
                         .build());
@@ -342,6 +348,11 @@ public class FlightTaskServiceImpl extends AbstractWaylineService implements IFl
             throw new RuntimeException("Dock is offline.");
         }
 
+        if (TaskTypeEnum.IMMEDIATE == waylineJob.getTaskType()) {
+            HttpResultResponse batteryCheck = droneBatteryGuardService.checkDockDroneBattery(waylineJob.getDockSn());
+            if (batteryCheck.getCode() != HttpResultResponse.CODE_SUCCESS) return batteryCheck;
+        }
+
         if (isFrogJumpMode(createJobParam)) {
             saveFrogJumpTaskPair(waylineJob, createJobParam);
         }
@@ -375,8 +386,14 @@ public class FlightTaskServiceImpl extends AbstractWaylineService implements IFl
                 if (HttpResultResponse.CODE_SUCCESS != frogJumpResult.getCode()) {
                     return frogJumpResult;
                 }
-            } else if (!executeFlightTask(waylineJob.getWorkspaceId(), waylineJob.getJobId())) {
-                return HttpResultResponse.error("Failed to execute job.");
+            } else {
+                try {
+                    if (!executeFlightTask(waylineJob.getWorkspaceId(), waylineJob.getJobId())) {
+                        return HttpResultResponse.error("Failed to execute job.");
+                    }
+                } catch (BatteryRejectedException ex) {
+                    return HttpResultResponse.error(ex.getMessage());
+                }
             }
         }
 
@@ -472,6 +489,10 @@ public class FlightTaskServiceImpl extends AbstractWaylineService implements IFl
                 throw new IllegalArgumentException();
             }
             flightTask.setReadyConditions(waylineJob.getConditions().getReadyConditions());
+            ReadyConditions ready = flightTask.getReadyConditions();
+            if (ready == null) ready = new ReadyConditions();
+            ready.setBatteryCapacity(ready.getBatteryCapacity() == null ? 65 : Math.max(65, ready.getBatteryCapacity()));
+            flightTask.setReadyConditions(ready);
             flightTask.setExecutableConditions(waylineJob.getConditions().getExecutableConditions());
         }
 
@@ -521,6 +542,13 @@ public class FlightTaskServiceImpl extends AbstractWaylineService implements IFl
             throw new IllegalStateException("Thermal palette preflight failed; flight was not executed: " + ex.getMessage(), ex);
         }
 
+        HttpResultResponse batteryCheck = droneBatteryGuardService.checkDockDroneBattery(job.getDockSn());
+        if (batteryCheck.getCode() != HttpResultResponse.CODE_SUCCESS) {
+            waylineJobService.updateJob(WaylineJobDTO.builder().jobId(jobId).workspaceId(workspaceId)
+                    .executeTime(LocalDateTime.now()).completedTime(LocalDateTime.now())
+                    .status(WaylineJobStatusEnum.FAILED.getVal()).build());
+            throw new BatteryRejectedException(batteryCheck.getMessage());
+        }
         TopicServicesResponse<ServicesReplyData> serviceReply = abstractWaylineService.flighttaskExecute(
                 SDKManager.getDeviceSDK(job.getDockSn()), new FlighttaskExecuteRequest().setFlightId(jobId));
         if (!serviceReply.getData().getResult().isSuccess()) {
@@ -816,6 +844,9 @@ public class FlightTaskServiceImpl extends AbstractWaylineService implements IFl
             return HttpResultResponse.error("机场正在执行其他航线任务，无法断点续飞。");
         }
 
+        HttpResultResponse batteryCheck = droneBatteryGuardService.checkDockDroneBattery(dockSn);
+        if (batteryCheck.getCode() != HttpResultResponse.CODE_SUCCESS) return batteryCheck;
+
         // 断点续飞媒体处理：
         // 1. 记录续飞前媒体总数作为基数，任务结束时累加，避免总数被续飞单趟计数覆盖
         waylineRedisService.setWaylineJobMediaBase(jobId, waylineJob.getMediaCount());
@@ -841,6 +872,8 @@ public class FlightTaskServiceImpl extends AbstractWaylineService implements IFl
             if (!this.executeFlightTask(workspaceId, jobId)) {
                 return HttpResultResponse.error("断点续飞任务执行命令下发失败。");
             }
+        } catch (BatteryRejectedException e) {
+            return HttpResultResponse.error(e.getMessage());
         } catch (SQLException e) {
             log.error("Breakpoint resume failed. jobId={}", jobId, e);
             return HttpResultResponse.error("断点续飞失败：" + e.getMessage());
@@ -876,6 +909,10 @@ public class FlightTaskServiceImpl extends AbstractWaylineService implements IFl
 
         waylineJob.setJobId(newJob.getJobId());
         waylineRedisService.setConditionalWaylineJob(waylineJob);
+    }
+
+    private static class BatteryRejectedException extends RuntimeException {
+        BatteryRejectedException(String message) { super(message); }
     }
 
 

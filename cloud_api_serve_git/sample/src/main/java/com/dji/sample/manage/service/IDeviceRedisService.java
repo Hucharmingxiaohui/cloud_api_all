@@ -58,6 +58,12 @@ public interface IDeviceRedisService {
      */
     <T> Optional<T> getDeviceOsd(String sn, Class<T> clazz);
 
+    void setDockDroneBatteryCapacity(String dockSn, Integer capacityPercent);
+
+    Optional<Integer> getDockDroneBatteryCapacity(String dockSn);
+
+    Boolean delDockDroneBatteryCapacity(String dockSn);
+
     /**
      * Save the device's raw state data.
      * @param sn

@@ -8,6 +8,7 @@ import com.dji.sample.control.service.IControlService;
 import com.dji.sample.manage.model.dto.DeviceDTO;
 import com.dji.sample.manage.service.IDevicePayloadService;
 import com.dji.sample.manage.service.IDeviceRedisService;
+import com.dji.sample.manage.service.IDroneBatteryGuardService;
 import com.dji.sample.manage.service.IDeviceService;
 import com.dji.sdk.cloudapi.control.FlyToPointRequest;
 import com.dji.sdk.cloudapi.control.PayloadAuthorityGrabRequest;
@@ -54,6 +55,9 @@ public class ControlServiceImpl implements IControlService {
 
     @Autowired
     private IDeviceRedisService deviceRedisService;
+
+    @Autowired
+    private IDroneBatteryGuardService droneBatteryGuardService;
 
     @Autowired
     private ObjectMapper mapper;
@@ -185,6 +189,8 @@ public class ControlServiceImpl implements IControlService {
 
     private HttpResultResponse takeoffToPointDiagnostic(String sn, TakeoffToPointParam param,
             com.dji.sample.control.diagnostics.FlightDiagnostics.Session session) {
+        HttpResultResponse batteryCheck = droneBatteryGuardService.checkDockDroneBattery(sn);
+        if (batteryCheck.getCode() != HttpResultResponse.CODE_SUCCESS) return batteryCheck;
         checkTakeoffCondition(sn);
 
         param.setFlightId(UUID.randomUUID().toString());

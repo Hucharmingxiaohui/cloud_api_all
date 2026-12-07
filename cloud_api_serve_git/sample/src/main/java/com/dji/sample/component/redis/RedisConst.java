@@ -55,6 +55,8 @@ public final class RedisConst {
 
     public static final String OSD_PREFIX = "osd" + DELIMITER;
 
+    public static final String DOCK_DRONE_BATTERY_PREFIX = "dock_drone_battery" + DELIMITER;
+
     public static final String RAW_OSD_PREFIX = "raw_osd" + DELIMITER;
 
     public static final String RAW_STATE_PREFIX = "raw_state" + DELIMITER;

@@ -402,7 +402,7 @@ public class CqEuaPlanService {
         }
         List<CqDockTaskRecordEntity> records = cqDockTaskRecordMapper.selectList(new LambdaQueryWrapper<CqDockTaskRecordEntity>()
                 .eq(StringUtils.hasText(request.getBusinessId()), CqDockTaskRecordEntity::getBusinessId, request.getBusinessId())
-                .eq(!StringUtils.hasText(request.getBusinessId()), CqDockTaskRecordEntity::getEuaTaskId, request.getEuaTaskId()));
+                .eq(StringUtils.hasText(request.getEuaTaskId()), CqDockTaskRecordEntity::getEuaTaskId, request.getEuaTaskId()));
         if (records.isEmpty()) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "任务记录不存在");
         if (records.size() != 1) throw new ResponseStatusException(HttpStatus.CONFLICT, "任务标识不唯一");
         CqDockTaskRecordEntity record = records.get(0);

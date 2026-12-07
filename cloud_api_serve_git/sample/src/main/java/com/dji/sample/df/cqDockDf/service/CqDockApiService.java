@@ -57,8 +57,11 @@ public class CqDockApiService {
             if (base.getHost() == null || base.getUserInfo() != null || base.getQuery() != null || base.getFragment() != null
                     || !("http".equalsIgnoreCase(base.getScheme()) || "https".equalsIgnoreCase(base.getScheme())))
                 throw new IOException("Invalid EUA download origin");
+            String downloadPath = StringUtils.isBlank(properties.getFileDownloadPath())
+                    ? inferFileDownloadPath(properties.getPictureListPath())
+                    : properties.getFileDownloadPath();
             URI uri = UriComponentsBuilder.fromUriString(trimSlash(properties.getBaseUrl()))
-                    .path("/machineNest/noauth/third/file/download").queryParam("fileId", "{fileId}")
+                    .path(downloadPath).queryParam("fileId", "{fileId}")
                     .encode(StandardCharsets.UTF_8).buildAndExpand(fileId).toUri();
             return streamDownload(uri.toURL(), target, true, fileId);
         } catch (Exception e) {
@@ -98,9 +101,12 @@ public class CqDockApiService {
                     path, safeText(fileId), status);
             if (status < 200 || status >= 300) throw new IOException("EUA HTTP download rejected");
             String type = connection.getContentType();
+            String encoding = connection.getHeaderField("Content-Encoding");
             if (type != null && type.toLowerCase(Locale.ROOT).contains("json")) throw new IOException("EUA JSON download rejected");
             long length = connection.getContentLengthLong();
             if (length > MAX_DOWNLOAD_BYTES || length == 0) throw new IOException("EUA download size invalid");
+            log.info("[cq-dock] 文件下载响应头 path={}, fileId={}, contentType={}, contentEncoding={}, contentLength={}",
+                    path, safeText(fileId), safeText(type), safeText(encoding), length);
             String name = null;
             String disposition = connection.getHeaderField("Content-Disposition");
             if (disposition != null) {
@@ -110,6 +116,8 @@ public class CqDockApiService {
                 input.mark(1024);
                 byte[] prefix = input.readNBytes(1024);
                 input.reset();
+                log.info("[cq-dock] 文件下载文件头 path={}, fileId={}, headerHex={}",
+                        path, safeText(fileId), headHex(prefix));
                 String start = new String(prefix, StandardCharsets.UTF_8).replace("\uFEFF", "").trim();
                 if (start.startsWith("{") || start.startsWith("[")) throw new IOException("EUA JSON download rejected");
                 byte[] buffer = new byte[8192];
@@ -125,9 +133,29 @@ public class CqDockApiService {
             return name;
         } finally {
             if (connection != null) connection.disconnect();
-            log.info("[cq-dock] 文件下载结果 path={}, fileId={}, httpStatus={}, businessCode=不适用, success={}, msg={}, bytes={}",
-                    path, safeText(fileId), status, success, success ? "下载完成" : "下载失败", count);
+            log.info("[cq-dock] 文件下载结果 path={}, fileId={}, httpStatus={}, businessCode=不适用, success={}, msg={}, bytes={}, contentType={}, contentEncoding={}",
+                    path, safeText(fileId), status, success, success ? "下载完成" : "下载失败", count,
+                    safeText(connection == null ? null : connection.getContentType()),
+                    safeText(connection == null ? null : connection.getHeaderField("Content-Encoding")));
         }
+    }
+
+    private static String headHex(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return "";
+        StringBuilder value = new StringBuilder(Math.min(bytes.length, 16) * 2);
+        for (int i = 0; i < Math.min(bytes.length, 16); i++) {
+            value.append(String.format("%02X", bytes[i] & 0xFF));
+        }
+        return value.toString();
+    }
+
+    private static String inferFileDownloadPath(String pictureListPath) {
+        String path = StringUtils.isBlank(pictureListPath) ? "/machineNest/noauth/third/picture/list" : pictureListPath.trim();
+        String suffix = "/picture/list";
+        if (!path.endsWith(suffix)) {
+            throw new IllegalArgumentException("EUA图片列表路径不能推导下载路径，请配置cq-dock.file-download-path");
+        }
+        return path.substring(0, path.length() - suffix.length()) + "/file/download";
     }
 
     /**
