@@ -55,6 +55,9 @@ public enum DroneModeCodeEnum {
 
     POI(20),
 
+    /** 进离场航线飞行过程中。 */
+    ENTRY_EXIT_WAYLINE(21),
+
     ;
 
     private final int code;
@@ -70,7 +73,7 @@ public enum DroneModeCodeEnum {
 
     @JsonCreator
     public static DroneModeCodeEnum find(int code) {
-        return Arrays.stream(values()).filter(modeCodeEnum -> modeCodeEnum.ordinal() == code).findAny()
+        return Arrays.stream(values()).filter(modeCodeEnum -> modeCodeEnum.code == code).findAny()
                 .orElseThrow(() -> new CloudSDKException(DroneModeCodeEnum.class, code));
     }
 }
