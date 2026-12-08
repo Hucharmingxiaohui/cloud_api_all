@@ -1027,6 +1027,12 @@ public class CqDockPictureReportService {
 
     private String resolveInfraredPointId(String visiblePointId) {
         if (!StringUtils.hasText(visiblePointId)) throw new IllegalStateException("EUA红外图片缺少可见光点位ID，无法匹配红外点位");
+        List<UniPoint> direct = uniPointMapper2.selectList(new LambdaQueryWrapper<UniPoint>()
+                .eq(UniPoint::getPointCode, visiblePointId.trim()).eq(UniPoint::getPicType, POINT_TYPE_INFRARED));
+        if (direct.size() == 1 && StringUtils.hasText(direct.get(0).getPointCode())) {
+            log.info("EUA红外图片直接使用下级给出的红外点位ID: pointId={}", visiblePointId);
+            return direct.get(0).getPointCode().trim();
+        }
         List<UniPoint> sources = uniPointMapper2.selectList(new LambdaQueryWrapper<UniPoint>()
                 .eq(UniPoint::getPointCode, visiblePointId.trim()).eq(UniPoint::getPicType, POINT_TYPE_VISIBLE));
         UniPoint visible = sources.size() == 1 ? sources.get(0) : null;

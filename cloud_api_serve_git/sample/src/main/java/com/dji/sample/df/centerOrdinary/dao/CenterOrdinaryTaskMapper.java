@@ -8,13 +8,21 @@ import java.util.List;
 
 @Mapper
 public interface CenterOrdinaryTaskMapper extends BaseMapper<CenterOrdinaryTaskEntity> {
-    @Update("UPDATE df_center_ordinary_task SET status='SUPERSEDED',message='规则更新，未领取旧安排作废' WHERE upper_plan_id=#{plan} AND status IN ('SCHEDULED','DISABLED') AND claimed_time IS NULL")
+    @Update("UPDATE df_center_ordinary_task SET status='SUPERSEDED',message='规则更新，未领取旧安排作废' WHERE upper_plan_id=#{plan} AND (execution_kind='SCHEDULED' OR execution_kind IS NULL) AND status IN ('SCHEDULED','DISABLED') AND claimed_time IS NULL")
     int supersedePending(@Param("plan") long plan);
     @Select("SELECT id FROM df_center_ordinary_task WHERE upper_plan_id=#{plan} AND status IN ('DISPATCHING','UNKNOWN') FOR UPDATE")
     List<Long> uncertainIds(@Param("plan") long plan);
     default int uncertain(long plan) { return uncertainIds(plan).size(); }
-    @Select("SELECT * FROM df_center_ordinary_task WHERE upper_plan_id=#{plan} AND scheduled_time=#{time} FOR UPDATE")
+    @Select("SELECT * FROM df_center_ordinary_task WHERE upper_plan_id=#{plan} AND (execution_kind='SCHEDULED' OR execution_kind IS NULL) AND scheduled_time=#{time} FOR UPDATE")
     CenterOrdinaryTaskEntity findOccurrence(@Param("plan") long plan, @Param("time") long time);
+    @Select("SELECT * FROM df_center_ordinary_task WHERE upper_plan_id=#{plan} AND (execution_kind='SCHEDULED' OR execution_kind IS NULL) AND status='SCHEDULED' ORDER BY scheduled_time,id LIMIT 1 FOR UPDATE")
+    CenterOrdinaryTaskEntity findScheduled(@Param("plan") long plan);
+    @Select("SELECT * FROM df_center_ordinary_task WHERE upper_plan_id=#{plan} AND (execution_kind='SCHEDULED' OR execution_kind IS NULL) AND status='SCHEDULED' AND scheduled_time BETWEEN #{from} AND #{to} ORDER BY scheduled_time,id LIMIT 1 FOR UPDATE")
+    CenterOrdinaryTaskEntity findScheduledBetween(@Param("plan") long plan, @Param("from") long from, @Param("to") long to);
+    @Select("SELECT COUNT(*) FROM df_center_ordinary_task WHERE upper_plan_id=#{plan} AND status IN ('DISPATCHING','UNKNOWN','DISPATCHED','REPORTING')")
+    int active(@Param("plan") long plan);
+    @Update("UPDATE df_center_ordinary_task SET status='CANCELLED',message=#{message},status_report_key='CONSUMED' WHERE id=#{id} AND (execution_kind='SCHEDULED' OR execution_kind IS NULL) AND status='SCHEDULED'")
+    int cancelScheduled(@Param("id") long id, @Param("message") String message);
     @Select("SELECT COUNT(*) FROM df_center_ordinary_task WHERE plan_type=5 AND eua_record_id=#{record} AND status='DISPATCHING'")
     int pendingEuaDispatch(@Param("record") long record);
     @Update("UPDATE df_center_ordinary_task SET eua_record_id=#{record} WHERE id=#{id} AND plan_type=5 AND status='DISPATCHING' AND eua_record_id IS NULL")
@@ -49,7 +57,7 @@ public interface CenterOrdinaryTaskMapper extends BaseMapper<CenterOrdinaryTaskE
     @Select("SELECT * FROM df_center_ordinary_task WHERE job_id=#{job}")
     CenterOrdinaryTaskEntity findJob(@Param("job") String job);
 
-    @Select("SELECT * FROM df_center_ordinary_task WHERE upper_plan_id IS NOT NULL AND status='SCHEDULED' AND scheduled_time<=#{now} ORDER BY scheduled_time,id LIMIT 100")
+    @Select("SELECT * FROM df_center_ordinary_task WHERE upper_plan_id IS NOT NULL AND (execution_kind='SCHEDULED' OR execution_kind IS NULL) AND status='SCHEDULED' AND scheduled_time<=#{now} ORDER BY scheduled_time,id LIMIT 100")
     List<CenterOrdinaryTaskEntity> due(@Param("now") long now);
 
     @Select("SELECT * FROM df_center_ordinary_task WHERE (status='DISPATCHED' OR (status='REPORTING' AND plan_type IN (0,1,4))) AND job_id IS NOT NULL AND COALESCE(plan_type,3)<>5 ORDER BY id LIMIT 1000")

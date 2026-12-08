@@ -83,6 +83,8 @@ public class CenterOrdinaryTaskService {
             throw new IllegalArgumentException("最新普通航线计划缺少有效机巢、航线类型、失控动作或返航高度");
         CenterOrdinaryTaskEntity task = new CenterOrdinaryTaskEntity();
         task.setSubCode(subCode); task.setTaskCode(command.getTask_code()); task.setTaskName(command.getTask_name());
+        task.setExecutionKind(CenterOrdinaryTaskEntity.KIND_SCHEDULED);
+        task.setRequestKey("SCHEDULED:" + time);
         task.setScheduledTime(time); task.setFixedStartTime(command.getFixed_start_time()); task.setStatus("SCHEDULED");
         task.setRouteId(route); task.setPlanId(plan.getPlanId()); task.setPlanConfig(JSON.toJSONString(plan));
         task.setPointCodes(codesJson); task.setPointSnapshot(snapshot);

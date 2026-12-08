@@ -6,7 +6,14 @@ import lombok.Data;
 @Data
 @TableName("df_center_ordinary_task")
 public class CenterOrdinaryTaskEntity {
+    public static final String KIND_SCHEDULED = "SCHEDULED";
+    public static final String KIND_IMMEDIATE = "IMMEDIATE";
+
     private Long upperPlanId;
+    /** SCHEDULED=定时安排，IMMEDIATE=手动立即执行；旧数据按SCHEDULED兼容。 */
+    private String executionKind;
+    /** 立即执行幂等键；定时安排为SCHEDULED:时间戳。 */
+    private String requestKey;
     private Integer planType;
     private String workspaceId;
     @TableId(type = IdType.AUTO)

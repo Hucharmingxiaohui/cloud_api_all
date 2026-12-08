@@ -3,12 +3,15 @@ package com.dji.sample.df.cqDockDf.service;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.dji.sample.center.entity.UniPoint;
 import com.dji.sample.df.cqDockDf.config.CqDockProperties;
 import com.dji.sample.df.substationDf.dao.UniPointMapper2;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
+import javax.annotation.PostConstruct;
 import javax.imageio.ImageIO;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -47,6 +50,41 @@ public class CqDockInfraredMockScenario {
         return properties.isMockEnabled() && properties.getMockScenario().isEnabled();
     }
 
+    @PostConstruct
+    public void loadState() {
+        if (!enabled()) return;
+        Map<String, List<Fixture>> saved = CqDockMockStateFile.read(
+                stateFile(), new TypeReference<Map<String, List<Fixture>>>() { });
+        if (saved == null) return;
+        for (Map.Entry<String, List<Fixture>> entry : saved.entrySet()) {
+            if (entry.getValue() == null) continue;
+            List<Fixture> valid = new ArrayList<>();
+            for (Fixture fixture : entry.getValue()) {
+                if (fixture.filePath == null) {
+                    log.warn("[cq-dock] 八图mock任务缺少素材路径，跳过: taskId={}, pictureId={}",
+                            entry.getKey(), fixture.id);
+                    continue;
+                }
+                fixture.file = Paths.get(fixture.filePath);
+                if (fixture.id != null) pictures.put(fixture.id, fixture);
+                valid.add(fixture);
+            }
+            if (!valid.isEmpty()) tasks.put(entry.getKey(), valid);
+        }
+        log.info("[cq-dock] 八图mock任务状态已从文件恢复: path={}, taskCount={}, pictureCount={}",
+                stateFile(), tasks.size(), pictures.size());
+    }
+
+    private Path stateFile() {
+        String dir = properties.getMockStatePath();
+        Path base = Paths.get((dir == null || dir.trim().isEmpty()) ? "./data/cq-dock-mock" : dir.trim());
+        return base.resolve("infrared.json");
+    }
+
+    private void persistState() {
+        CqDockMockStateFile.write(stateFile(), new HashMap<>(tasks));
+    }
+
     public boolean matches(String route, String station) {
         return enabled() && ROUTE.equals(route) && STATION.equals(station);
     }
@@ -66,6 +104,7 @@ public class CqDockInfraredMockScenario {
             pictures.put(fixture.id, fixture);
         }
         tasks.put(task, fixtures);
+        persistState();
         log.info("[cq-dock] 八图下级EUA模拟任务已注册：taskId={}, route={}, 前4张可见光、后4张红外，仅模拟下级接口和本地素材，不模拟分析及温度，测温走真实服务", task, route);
         return task;
     }
@@ -84,9 +123,14 @@ public class CqDockInfraredMockScenario {
             List<Path> files = stream.filter(Files::isRegularFile).collect(Collectors.toList());
             for (int i = 0; i < CODES.size(); i++) {
                 String base = "image" + (i + 1);
-                List<Path> candidates = files.stream().filter(path -> path.getFileName().toString()
-                        .matches(java.util.regex.Pattern.quote(base) + "(?i:\\.(png|jpg|jpeg))")).collect(Collectors.toList());
-                if (candidates.size() != 1) throw new IllegalStateException("照片必须唯一且完整：" + root.resolve(base) + ".png/.jpg/.jpeg");
+                String chinese = "图片" + (i + 1);
+                List<Path> candidates = files.stream().filter(path -> {
+                    String name = path.getFileName().toString();
+                    return name.matches(java.util.regex.Pattern.quote(base) + "(?i:\\.(png|jpg|jpeg))")
+                            || name.matches(java.util.regex.Pattern.quote(chinese) + "(?i:\\.(png|jpg|jpeg))");
+                }).collect(Collectors.toList());
+                if (candidates.size() != 1) throw new IllegalStateException(
+                        "照片必须唯一且完整：" + root.resolve(base) + " 或 " + root.resolve(chinese) + "，扩展名 .png/.jpg/.jpeg");
                 Path file = candidates.get(0);
                 if (!Files.isReadable(file) || Files.size(file) == 0 || Files.size(file) > CqDockApiService.MAX_DOWNLOAD_BYTES
                         || !file.toRealPath().startsWith(root.toRealPath())) throw new IOException("Unreadable photo: " + file);
@@ -109,7 +153,8 @@ public class CqDockInfraredMockScenario {
                         image.flush();
                     } finally { reader.dispose(); }
                 }
-                Fixture fixture = new Fixture(); fixture.file = file; fixture.code = CODES.get(i); fixture.index = i;
+                Fixture fixture = new Fixture(); fixture.file = file; fixture.filePath = file.toAbsolutePath().toString();
+                fixture.code = CODES.get(i); fixture.index = i;
                 result.add(fixture);
             }
         } catch (IOException e) {
@@ -137,7 +182,10 @@ public class CqDockInfraredMockScenario {
     public void forgetTask(String task) {
         if (task == null) return;
         List<Fixture> removed = tasks.remove(task);
-        if (removed != null) removed.forEach(fixture -> pictures.remove(fixture.id, fixture));
+        if (removed != null) {
+            removed.forEach(fixture -> pictures.remove(fixture.id, fixture));
+            persistState();
+        }
     }
 
     public JSONArray pictures(String task) {
@@ -179,11 +227,13 @@ public class CqDockInfraredMockScenario {
         return new IllegalStateException("本地场景状态不可用或开关已关闭；重启后请重新下发任务");
     }
 
-    private static class Fixture {
+    public static class Fixture {
         String task;
         String id;
         String code;
         String name;
+        String filePath;
+        @JsonIgnore
         Path file;
         int index;
     }

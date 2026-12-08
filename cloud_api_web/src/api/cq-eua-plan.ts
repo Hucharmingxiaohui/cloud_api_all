@@ -83,8 +83,8 @@ export const executeEuaPlan = async function (planId: number | string): Promise<
   return result.data
 }
 
-export const executeEuaPatrolPlan = async function (planId: number | string, executionId: string): Promise<IWorkspaceResponse<any>> {
-  const result = await request.post(`${HTTP_PREFIX}/patrol-execute`, { planId, executionId })
+export const executeEuaPatrolPlan = async function (planId: number | string, executionId: string, requestId?: string): Promise<IWorkspaceResponse<any>> {
+  const result = await request.post(`${HTTP_PREFIX}/patrol-execute`, { planId, executionId, requestId })
   return result.data
 }
 

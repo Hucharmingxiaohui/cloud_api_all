@@ -2,6 +2,7 @@ package com.dji.sample.df.cqDockDf.controller;
 
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.dji.sample.component.AuthInterceptor;
 import com.dji.sample.df.cqDockDf.model.dto.CqAssignTaskRequest;
 import com.dji.sample.df.cqDockDf.model.dto.CqTaskIdRequest;
@@ -10,6 +11,7 @@ import com.dji.sample.df.cqDockDf.service.CqDockInfraredMockScenario;
 import com.dji.sample.df.cqDockDf.dao.CqDockTaskRecordMapper;
 import com.dji.sample.df.cqDockDf.model.entity.CqDockTaskRecordEntity;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -21,12 +23,14 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
 import org.springframework.web.util.UriComponentsBuilder;
+import javax.annotation.PostConstruct;
 import java.nio.file.*;
 import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** Opt-in EUA simulator with fixed route fixtures and local task/transfer state. Never dispatches. */
+@Slf4j
 @RestController
 @AuthInterceptor.IgnoreAuth
 @ConditionalOnProperty(name = "cq-dock.mock-enabled", havingValue = "true")
@@ -39,10 +43,30 @@ public class CqDockMockController {
     };
     private final Map<String, Scenario> scenarios = new ConcurrentHashMap<>();
 
+    @PostConstruct
+    public void loadState() {
+        if (!properties.isMockEnabled()) return;
+        Map<String, Scenario> saved = com.dji.sample.df.cqDockDf.service.CqDockMockStateFile.read(
+                stateFile(), new TypeReference<Map<String, Scenario>>() { });
+        if (saved != null) scenarios.putAll(saved);
+        log.info("[cq-dock] 本地mock任务状态已从文件恢复: path={}, taskCount={}", stateFile(), scenarios.size());
+    }
+
+    private Path stateFile() {
+        String dir = properties.getMockStatePath();
+        Path base = Paths.get((dir == null || dir.trim().isEmpty()) ? "./data/cq-dock-mock" : dir.trim());
+        return base.resolve("controller.json");
+    }
+
+    private void persistState() {
+        com.dji.sample.df.cqDockDf.service.CqDockMockStateFile.write(stateFile(), new LinkedHashMap<>(scenarios));
+    }
+
     public void forgetTask(String taskId) {
         if (taskId == null) return;
         scenarios.remove(taskId);
         infraredMockScenario.forgetTask(taskId);
+        persistState();
     }
 
     public boolean isMissingInternalTask(String taskId) {
@@ -57,7 +81,7 @@ public class CqDockMockController {
     @Autowired
     private CqDockTaskRecordMapper taskRecordMapper;
 
-    private static class Scenario {
+    public static class Scenario {
         volatile String taskStatus;
         String routeId;
         List<Object> transferStatuses;
@@ -89,6 +113,7 @@ public class CqDockMockController {
         Long delay = request.getLong("autoAdvanceMs");
         if (delay != null && delay > 0) scenario.advanceAt = System.currentTimeMillis() + delay;
         scenarios.put(id, scenario);
+        persistState();
         JSONObject data = new JSONObject(); data.put("taskId", id); return success(data);
     }
 
@@ -113,6 +138,7 @@ public class CqDockMockController {
         scenario.transferStatuses = Arrays.asList("1", "1", "2");
         scenario.pictures = new JSONArray();
         scenarios.put(id, scenario);
+        persistState();
         JSONObject data = new JSONObject(); data.put("taskId", id); return success(data);
     }
 
@@ -208,14 +234,17 @@ public class CqDockMockController {
 
     @Scheduled(fixedDelay = 1000)
     public void advanceSimulation() {
+        boolean changed = false;
         for (Scenario scenario : scenarios.values()) {
             synchronized (scenario) {
                 if (scenario.advanceAt > 0 && System.currentTimeMillis() >= scenario.advanceAt) {
                     scenario.transferStatuses = Collections.singletonList("2");
                     scenario.index = 0; scenario.advanceAt = 0;
+                    changed = true;
                 }
             }
         }
+        if (changed) persistState();
     }
 
     private JSONObject success(JSONObject data) {

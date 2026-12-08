@@ -11,4 +11,7 @@ public class CqEuaPlanExecuteRequest {
 
     @JsonAlias({"execution_id"})
     private Long executionId;
+
+    @JsonAlias({"request_id"})
+    private String requestId;
 }

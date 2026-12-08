@@ -53,6 +53,11 @@ public class CqDockProperties {
 
     private MockScenario mockScenario = new MockScenario();
 
+    /**
+     * 本地联调 mock 任务状态持久化目录。重启后从该目录恢复，避免只存在 Java 内存。
+     */
+    private String mockStatePath = "./data/cq-dock-mock";
+
     @Data
     public static class MockScenario {
         private boolean enabled = false;
