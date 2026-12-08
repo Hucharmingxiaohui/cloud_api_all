@@ -54,13 +54,17 @@ public class UavHostEnvRunnable extends IntervalBaseRunnable {
      * @return
      */
     private void intervalWeatherData() {
+        if (euaReportService.isEuaDataEnabled()) {
+            SpringUtils.getBean(com.dji.sample.df.cqDockDf.service.CqEuaTcpReportService.class).send("21", patrolHostCode, centerCode, patrolHostSocketClient);
+            return;
+        }
         PatrolHostCommand commandData = new PatrolHostCommand();
 //
 //        List<UavDeviceEntity> list = iUavDeviceMapper.selectByCondition(
 //                Wrappers.lambdaQuery(UavDeviceEntity.class)
 //        );
         List<DeviceEntity> list = iDeviceMapper.selectList(new LambdaQueryWrapper<DeviceEntity>().eq(DeviceEntity::getDomain, 3));
-        boolean euaEnabled = euaReportService.isEuaDataEnabled();
+        boolean euaEnabled = false;
         DroneMonitoringEntity droneMonitoringEntity = null;
         if (!euaEnabled) {
             droneMonitoringEntity = droneMonitoringEntityMapper.selectOne(
@@ -71,7 +75,7 @@ public class UavHostEnvRunnable extends IntervalBaseRunnable {
         }
         if (list != null && list.size() > 0) {
             for (DeviceEntity entity : list) {
-                CqDockUavMonitoringEntity eua = euaEnabled ? euaReportService.findLatestAny() : null;
+                CqDockUavMonitoringEntity eua = null;
                 UavHostEnvItem itemUav1 = createCommonBeanUav(entity);
                 UavHostEnvItem itemUav2 = createCommonBeanUav(entity);
                 UavHostEnvItem itemUav3 = createCommonBeanUav(entity);

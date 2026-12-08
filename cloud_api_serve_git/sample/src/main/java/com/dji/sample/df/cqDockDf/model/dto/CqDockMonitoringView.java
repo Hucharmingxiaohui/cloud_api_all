@@ -40,6 +40,13 @@ public class CqDockMonitoringView {
     private String rainfall;
     private Date createTime;
     private Date updateTime;
+    private String stationCode;
+
+    public static CqDockMonitoringView from(CqDockUavMonitoringEntity entity, String stationCode) {
+        CqDockMonitoringView view = from(entity);
+        view.stationCode = stationCode;
+        return view;
+    }
 
     public static CqDockMonitoringView from(CqDockUavMonitoringEntity entity) {
         CqDockMonitoringView view = new CqDockMonitoringView();

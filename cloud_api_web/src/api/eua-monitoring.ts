@@ -47,6 +47,7 @@ export interface EuaMonitoringRow {
   rainfall: string | null
   create_time: string | number | null
   update_time: string | number | null
+  station_code?: string | null
 }
 
 export interface EuaHmsRow {
@@ -86,4 +87,8 @@ export async function getEuaHmsPage (params: EuaReadQuery): Promise<EuaReadPage<
 
 export async function getEuaDevicesPage (params: EuaReadQuery): Promise<EuaReadPage<EuaMonitoringRow>> {
   return (await request.get('/api/cqDock/devices/page', { params, timeout: 15000 })).data
+}
+
+export async function saveEuaDeviceBinding (params: { deviceType: 'drone' | 'dock'; deviceSn: string; stationCode: string }): Promise<void> {
+  await request.put('/api/cqDock/devices/binding', null, { params, timeout: 15000 })
 }

@@ -14,6 +14,11 @@ public class CenterRegisterItem extends BaseItem {
     private String heart_beat_interval;
     private String patroldevice_run_interval;
     private String env_interval;
+    private String weather_interval;
+
+    @XmlAttribute(name = "weather_interval")
+    public String getWeather_interval() { return weather_interval; }
+    public void setWeather_interval(String value) { weather_interval = value; }
     private String nest_run_interval;
 
     @XmlAttribute(name = "heart_beat_interval")
@@ -36,7 +41,7 @@ public class CenterRegisterItem extends BaseItem {
 
     @XmlAttribute(name = "env_interval")
     public String getEnv_interval() {
-        return this.env_interval;
+        return env_interval == null || env_interval.trim().isEmpty() ? weather_interval : env_interval;
     }
 
     public void setEnv_interval(String env_interval) {

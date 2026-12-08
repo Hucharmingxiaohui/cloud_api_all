@@ -24,10 +24,15 @@ public class CqDockReadService {
 
     private final CqDockUavMonitoringMapper monitoringMapper;
     private final CqDockHmsMapper hmsMapper;
+    private final CqEuaDeviceBindingService bindingService;
 
-    public CqDockReadService(CqDockUavMonitoringMapper monitoringMapper, CqDockHmsMapper hmsMapper) {
+    public void saveBinding(String type, String sn, String code) { bindingService.save(type, sn, code); }
+
+    public CqDockReadService(CqDockUavMonitoringMapper monitoringMapper, CqDockHmsMapper hmsMapper,
+                             CqEuaDeviceBindingService bindingService) {
         this.monitoringMapper = monitoringMapper;
         this.hmsMapper = hmsMapper;
+        this.bindingService = bindingService;
     }
 
     public CqDockReadPage<CqDockMonitoringView> monitoringPage(CqDockReadQuery query) {
@@ -65,7 +70,10 @@ public class CqDockReadService {
         if (StringUtils.hasText(query.getKeyword())) addMonitoringKeyword(wrapper, query.getKeyword());
         Page<CqDockUavMonitoringEntity> page = monitoringMapper.selectDevices(
                 new Page<>(query.getCurrent(), query.getSize()), wrapper, query.getDeviceType());
-        return new CqDockReadPage<>(page.getRecords().stream().map(CqDockMonitoringView::from).collect(Collectors.toList()),
+        return new CqDockReadPage<>(page.getRecords().stream().map(entity -> {
+            String sn = "drone".equals(query.getDeviceType()) ? entity.getDroneSn() : entity.getDockSn();
+            return CqDockMonitoringView.from(entity, bindingService.stationCode(query.getDeviceType(), sn));
+        }).collect(Collectors.toList()),
                 page.getTotal(), query.getCurrent(), query.getSize());
     }
 

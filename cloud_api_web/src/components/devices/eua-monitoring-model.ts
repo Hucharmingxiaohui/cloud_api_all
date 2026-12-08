@@ -3,6 +3,13 @@ import type { EuaReadQuery, EuaReadPage, EuaMonitoringRow, EuaHmsRow } from '/@/
 export type TabKey = 'drone' | 'dock' | 'hms'
 export type DeviceType = 'drone' | 'dock'
 export interface DeviceIdentity { type: DeviceType; sn: string }
+export function bindingKey (type: DeviceType, sn: unknown): string { return `${type}:${String(sn || '')}` }
+export function buildBinding (identity: DeviceIdentity, code: string) {
+  if (!identity.sn.trim() || identity.sn !== identity.sn.trim() || identity.sn.length > 128) throw new Error('设备SN无效')
+  const stationCode = code.trim()
+  if (stationCode.length > 128) throw new Error('变电站编码不能超过128个字符')
+  return { deviceType: identity.type, deviceSn: identity.sn, stationCode }
+}
 export type EuaRow = Partial<EuaMonitoringRow & EuaHmsRow>
 export interface Filters {
   unitCode: string; dockSn: string; droneSn: string; keyword: string

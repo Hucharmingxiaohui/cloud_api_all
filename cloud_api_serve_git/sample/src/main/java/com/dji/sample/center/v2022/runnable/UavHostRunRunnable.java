@@ -58,20 +58,18 @@ public class UavHostRunRunnable extends IntervalBaseRunnable {
      * 发送无人机的巡视设备运行数据
      */
     private void intervalRunData() {
+        if (euaReportService.isEuaDataEnabled()) {
+            SpringUtils.getBean(com.dji.sample.df.cqDockDf.service.CqEuaTcpReportService.class).send("2", patrolHostCode, centerCode, patrolHostSocketClient);
+            return;
+        }
         PatrolHostCommand commandData = new PatrolHostCommand();
 //        List<UavDeviceEntity> list = iUavDeviceMapper.selectByCondition(
 //                Wrappers.lambdaQuery(UavDeviceEntity.class)
 //                .eq(UavDeviceEntity::getMainDeviceType, 1)
 //        );
         List<DeviceEntity> list = iDeviceMapper.selectList(new LambdaQueryWrapper<DeviceEntity>().eq(DeviceEntity::getDomain, 0));
-        boolean euaEnabled = euaReportService.isEuaDataEnabled();
         if (list != null && list.size() > 0) {
             for (DeviceEntity uavDevice : list) {
-                if (euaEnabled) {
-                    CqDockUavMonitoringEntity eua = euaReportService.findLatestAny();
-                    addEuaRunItems(commandData, uavDevice, eua);
-                    continue;
-                }
                 DroneMonitoringEntity droneMonitoringEntity = droneMonitoringEntityMapper.selectOne(
                         new LambdaQueryWrapper<DroneMonitoringEntity>()
                                 .orderByDesc(DroneMonitoringEntity::getId)

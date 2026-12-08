@@ -48,6 +48,7 @@ public class UavNestStatusDataItem extends BaseItem {
      * 单位
      */
     private String unit;
+    private String time;
 
     @XmlAttribute(name = "nest_name")
     public String getNest_name() {
@@ -110,5 +111,14 @@ public class UavNestStatusDataItem extends BaseItem {
 
     public void setUnit(String unit) {
         this.unit = unit;
+    }
+
+    @XmlAttribute(name = "time")
+    public String getTime() {
+        return time;
+    }
+
+    public void setTime(String time) {
+        this.time = time;
     }
 }

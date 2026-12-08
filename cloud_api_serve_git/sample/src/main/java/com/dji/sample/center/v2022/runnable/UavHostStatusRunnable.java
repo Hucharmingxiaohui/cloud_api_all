@@ -58,6 +58,10 @@ public class UavHostStatusRunnable extends IntervalBaseRunnable {
      * 发送无人机的巡视设备状态数据
      */
     private void intervalRunData() {
+        if (euaReportService.isEuaDataEnabled()) {
+            SpringUtils.getBean(com.dji.sample.df.cqDockDf.service.CqEuaTcpReportService.class).send("1", patrolHostCode, centerCode, patrolHostSocketClient);
+            return;
+        }
         PatrolHostCommand commandData = new PatrolHostCommand();
 //        List<UavDeviceEntity> list = iUavDeviceMapper.selectByCondition(
 //                Wrappers.lambdaQuery(UavDeviceEntity.class)
@@ -65,7 +69,7 @@ public class UavHostStatusRunnable extends IntervalBaseRunnable {
 //        );
 
         List<DeviceEntity> list = iDeviceMapper.selectList(new LambdaQueryWrapper<DeviceEntity>().eq(DeviceEntity::getDomain, 0));
-        boolean euaEnabled = euaReportService.isEuaDataEnabled();
+        boolean euaEnabled = false;
         DroneMonitoringEntity droneMonitoringEntity = null;
         if (!euaEnabled) {
             droneMonitoringEntity = droneMonitoringEntityMapper.selectOne(
@@ -76,7 +80,7 @@ public class UavHostStatusRunnable extends IntervalBaseRunnable {
         }
         if (list != null && list.size() > 0) {
             for (DeviceEntity uavDevice : list) {
-                CqDockUavMonitoringEntity eua = euaEnabled ? euaReportService.findLatestAny() : null;
+                CqDockUavMonitoringEntity eua = null;
                 String runState = euaEnabled ? (eua == null ? "" : euaReportService.value(eua.getOperationStatus(), "")) : resolveRedisRunState(uavDevice);
                 String batteryLevel1 = euaEnabled ? resolveEuaBatteryStatus(eua) : resolveBatteryStatus(droneMonitoringEntity == null ? null : droneMonitoringEntity.getBatteryLevel());
                 String communicationStatus = euaEnabled ? (eua == null ? "" : euaReportService.value(eua.getCommunicationStatus(), "")) : "0";

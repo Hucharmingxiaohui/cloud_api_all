@@ -20,6 +20,7 @@
         <div class="card-head"><span>{{ deviceType === 'drone' ? '无人机' : '机巢' }}</span><strong>{{ row[snKey] || '—' }}</strong></div>
         <div class="metrics"><div v-for="field in metricFields(deviceType)" :key="field.key"><small>{{ field.label }}</small><b>{{ formatField(field, row[field.key]) }}</b></div></div>
         <div class="card-meta"><span>单位 {{ formatValue(row.unit_code) }}</span><span>模式 {{ formatCode(row[deviceType === 'drone' ? 'drone_mode_code' : 'dock_mode_code']) }}</span><span>更新 {{ formatField(timeField, row.update_time) }}</span></div>
+        <div class="station-binding"><label>绑定变电站编码</label><el-input v-model="stationCodes[bindingKey(deviceType, row[snKey])]" placeholder="手填编码，清空保存可解除绑定" maxlength="128" clearable /><el-button :disabled="!!bindingSn" :loading="bindingSn === bindingKey(deviceType, row[snKey])" @click="saveBinding(row)">保存</el-button></div>
         <div class="card-actions"><el-button link type="primary" @click="openDetail(row, deviceType)">数据详情</el-button><el-button link type="warning" @click="openAlarms(row)">告警详情</el-button></div>
       </article>
       <el-empty v-if="!device.loading && !device.records.length" :description="device.error ? '查询失败，请刷新重试' : '暂无符合条件的设备快照'" />
@@ -56,8 +57,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Refresh, Search } from '@element-plus/icons-vue'
-import { getEuaDevicesPage, getEuaHmsPage } from '/@/api/eua-monitoring'
-import { buildDeviceAlarmQuery, buildDeviceQuery, createTabState, detailGroups, emptyFilters, formatCode, formatField, formatValue, invalidateTab, loadTab, metricFields, tableFields } from './eua-monitoring-model'
+import { ElMessage } from 'element-plus'
+import { bindingKey, buildBinding, buildDeviceAlarmQuery, buildDeviceQuery, createTabState, detailGroups, emptyFilters, formatCode, formatField, formatValue, invalidateTab, loadTab, metricFields, tableFields } from './eua-monitoring-model'
+import { getEuaDevicesPage, getEuaHmsPage, saveEuaDeviceBinding } from '/@/api/eua-monitoring'
 import type { DeviceIdentity, DeviceType, EuaRow, Field, Filters, TabKey } from './eua-monitoring-model'
 
 const deviceType = ref<DeviceType>('drone')
@@ -75,14 +77,36 @@ const detailType = ref<TabKey>('drone')
 const detailTitle = computed(() => ({ drone: '无人机数据详情', dock: '机巢数据详情', hms: '历史告警详情' }[detailType.value]))
 const defaultTimes = [new Date(2000, 0, 1), new Date(2000, 0, 1, 23, 59, 59)]
 const timeField: Field = { key: 'update_time', label: '更新时间', kind: 'time' }
+const stationCodes = reactive<Record<string, string>>({})
+const bindingSn = ref('')
 const copyFilters = (filters: Filters): Filters => ({ ...filters, range: [...(filters.range || [])] })
 
 function loadDevices () {
   const target = device.value
   try {
     const query = buildDeviceQuery(target.applied, target.current, target.size, deviceType.value)
-    return loadTab(target, () => getEuaDevicesPage(query))
+    const type = deviceType.value
+    const key = type === 'drone' ? 'drone_sn' : 'dock_sn'
+    return loadTab(target, async () => {
+      const generation = target.generation
+      const page = await getEuaDevicesPage(query)
+      if (generation === target.generation) page.records.forEach(row => { stationCodes[bindingKey(type, row[key])] = row.station_code || '' })
+      return page
+    })
   } catch (error) { deviceValidation.value = (error as Error).message }
+}
+async function saveBinding (row: EuaRow) {
+  if (bindingSn.value) return
+  const type = deviceType.value
+  const sn = String(row[snKey.value] || '')
+  const key = bindingKey(type, sn)
+  try {
+    const payload = buildBinding({ type, sn }, stationCodes[key] || '')
+    bindingSn.value = key
+    await saveEuaDeviceBinding(payload)
+    row.station_code = payload.stationCode
+    ElMessage.success('变电站编码保存成功')
+  } catch (error) { ElMessage.error((error as Error).message || '绑定变电站编码失败，请重试') } finally { bindingSn.value = '' }
 }
 function submitDevices () {
   try {
@@ -169,6 +193,7 @@ onBeforeUnmount(() => { invalidateTab(devices.drone); invalidateTab(devices.dock
   small { color: #8eaccb; font-size: 12px; } b { display: block; color: #eef7ff; font-size: 22px; margin-top: 6px; overflow-wrap: anywhere; }
 }
 .card-meta { display: flex; flex-direction: column; color: #91adcc; font-size: 12px; gap: 8px; overflow-wrap: anywhere; }
+.station-binding { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; label { width: 100%; } .el-input { flex: 1; } }
 .card-actions { display: flex; justify-content: flex-end; gap: 12px; border-top: 1px solid #2d5272; padding-top: 14px; margin-top: 18px; }
 :deep(.el-tabs__item) { color: #9dbad9; } :deep(.el-tabs__item.is-active) { color: #69b8ff; }
 </style>

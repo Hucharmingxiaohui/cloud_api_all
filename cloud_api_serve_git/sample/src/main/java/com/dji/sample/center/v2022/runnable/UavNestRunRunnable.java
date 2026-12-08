@@ -54,6 +54,10 @@ public class UavNestRunRunnable extends IntervalBaseRunnable {
      * @return
      */
     private void intervalNestRunData() {
+        if (euaReportService.isEuaDataEnabled()) {
+            SpringUtils.getBean(com.dji.sample.df.cqDockDf.service.CqEuaTcpReportService.class).send("10004", patrolHostCode, centerCode, patrolHostSocketClient);
+            return;
+        }
         PatrolHostCommand commandData = new PatrolHostCommand();
 //        List<UavDeviceEntity> list = iUavDeviceMapper.selectByCondition(
 //                Wrappers.lambdaQuery(UavDeviceEntity.class)
@@ -63,7 +67,7 @@ public class UavNestRunRunnable extends IntervalBaseRunnable {
         if (list == null) {
             list = new ArrayList<>();
         }
-        boolean euaEnabled = euaReportService.isEuaDataEnabled();
+        boolean euaEnabled = false;
         DroneMonitoringEntity droneMonitoringEntity = null;
         if (!euaEnabled) {
             droneMonitoringEntity = droneMonitoringEntityMapper.selectOne(
@@ -74,7 +78,7 @@ public class UavNestRunRunnable extends IntervalBaseRunnable {
         }
 //      此处是针对一个机巢,后续加多个需要改
         for (DeviceEntity entity : list) {
-            CqDockUavMonitoringEntity eua = euaEnabled ? euaReportService.findLatestAny() : null;
+            CqDockUavMonitoringEntity eua = null;
             UavNestDataItem item1 = createCommonBean(entity);
             UavNestDataItem item2 = createCommonBean(entity);
             UavNestDataItem item3 = createCommonBean(entity);

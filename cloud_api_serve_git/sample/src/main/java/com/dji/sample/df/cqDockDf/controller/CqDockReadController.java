@@ -11,6 +11,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -38,10 +39,13 @@ public class CqDockReadController {
 
     private final CqDockReadService service;
     private final Environment environment;
+    private final com.dji.sample.df.cqDockDf.service.CqEuaDeviceBindingService bindingService;
 
-    public CqDockReadController(CqDockReadService service, Environment environment) {
+    public CqDockReadController(CqDockReadService service, Environment environment,
+                                com.dji.sample.df.cqDockDf.service.CqEuaDeviceBindingService bindingService) {
         this.service = service;
         this.environment = environment;
+        this.bindingService = bindingService;
     }
 
     @GetMapping("/monitoring/status")
@@ -70,6 +74,14 @@ public class CqDockReadController {
             throw new IllegalArgumentException("deviceType must be drone or dock");
         }
         return service.devicesPage(query);
+    }
+
+    @PutMapping("/devices/binding")
+    public Map<String, Boolean> saveBinding(HttpServletRequest request, @RequestParam String deviceType,
+                                          @RequestParam String deviceSn, @RequestParam String stationCode) {
+        requireAuthenticated(request);
+        bindingService.save(deviceType, deviceSn, stationCode);
+        return Map.of("saved", true);
     }
 
     @GetMapping("/hms/page")

@@ -2,6 +2,7 @@ package com.dji.sample.center.v2022.runnable;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.dji.sample.center.utils.SpringUtils;
+import com.dji.sample.center.utils.DateUtils;
 import com.dji.sample.center.v2022.command.base.PatrolHostCommand;
 import com.dji.sample.center.v2022.command.upload.UavNestStatusDataItem;
 import com.dji.sample.center.v2022.data.IntervalProtocolData;
@@ -54,6 +55,10 @@ public class UavNestStatusRunnable extends IntervalBaseRunnable {
      * @return
      */
     private void intervalNestRunData() {
+        if (euaReportService.isEuaDataEnabled()) {
+            SpringUtils.getBean(com.dji.sample.df.cqDockDf.service.CqEuaTcpReportService.class).send("20001", patrolHostCode, centerCode, patrolHostSocketClient);
+            return;
+        }
         PatrolHostCommand commandData = new PatrolHostCommand();
 //        List<UavDeviceEntity> list = iUavDeviceMapper.selectByCondition(
 //                Wrappers.lambdaQuery(UavDeviceEntity.class)
@@ -63,7 +68,7 @@ public class UavNestStatusRunnable extends IntervalBaseRunnable {
         if (list == null) {
             list = new ArrayList<>();
         }
-        boolean euaEnabled = euaReportService.isEuaDataEnabled();
+        boolean euaEnabled = false;
         DroneMonitoringEntity droneMonitoringEntity = null;
         if (!euaEnabled) {
             droneMonitoringEntity = droneMonitoringEntityMapper.selectOne(
@@ -73,7 +78,7 @@ public class UavNestStatusRunnable extends IntervalBaseRunnable {
             );
         }
         for (DeviceEntity entity : list) {
-            CqDockUavMonitoringEntity eua = euaEnabled ? euaReportService.findLatestAny() : null;
+            CqDockUavMonitoringEntity eua = null;
             UavNestStatusDataItem item1 = createCommonBean(entity);
             UavNestStatusDataItem item2 = createCommonBean(entity);
             UavNestStatusDataItem item3 = createCommonBean(entity);
@@ -126,6 +131,7 @@ public class UavNestStatusRunnable extends IntervalBaseRunnable {
         item.setNest_code(entity.getDeviceSn());
         item.setNest_name(entity.getDeviceName());
         item.setModule_no("");
+        item.setTime(DateUtils.getNowDateTimeStr());
         return item;
     }
 }
