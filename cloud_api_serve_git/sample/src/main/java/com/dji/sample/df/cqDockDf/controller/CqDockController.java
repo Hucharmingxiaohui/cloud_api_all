@@ -7,7 +7,9 @@ import com.dji.sample.df.cqDockDf.model.dto.CqTaskIdRequest;
 import com.dji.sample.df.cqDockDf.service.CqDockApiService;
 import com.dji.sample.df.cqDockDf.service.CqDockPictureReportService;
 import com.dji.sample.df.cqDockDf.service.CqDockTaskDispatchService;
-import com.dji.sample.df.uavCommonHandleDf.handler.CenterTaskHandler;
+import com.dji.sample.center.v2022.command.control.CenterTaskCommandItem;
+import com.dji.sample.df.centerOrdinary.CenterOrdinaryTaskEntity;
+import com.dji.sample.df.centerOrdinary.CenterPatrolService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -33,7 +35,7 @@ public class CqDockController {
     private CqDockPictureReportService cqDockPictureReportService;
 
     @Resource
-    private CenterTaskHandler centerTaskHandler;
+    private CenterPatrolService centerPatrolService;
 
     @Resource
     private CqDockTaskDispatchService cqDockTaskDispatchService;
@@ -104,26 +106,38 @@ public class CqDockController {
         String taskCode = params.get("taskCode") == null ? null : String.valueOf(params.get("taskCode"));
         String taskName = params.get("taskName") == null ? "本地联调EUA任务" : String.valueOf(params.get("taskName"));
         int delaySeconds = params.get("delaySeconds") == null ? 5 : Integer.parseInt(String.valueOf(params.get("delaySeconds")));
-        if (!StringUtils.hasText(pointCodes) || !StringUtils.hasText(taskCode)) {
+        delaySeconds = Math.max(5, delaySeconds);
+        if (!StringUtils.hasText(pointCodes) || !StringUtils.hasText(taskCode) || !StringUtils.hasText(subCode)) {
             response.setCode(400);
             response.setSuccess(false);
-            response.setMsg("pointCodes和taskCode不能为空");
+            response.setMsg("pointCodes、subCode和taskCode不能为空");
             return response;
         }
+        String centerCode = params.get("centerCode") == null ? "LOCAL" : String.valueOf(params.get("centerCode"));
         String fixedStartTime = java.time.LocalDateTime.now().plusSeconds(delaySeconds)
                 .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
         try {
             pointCodes = cqDockTaskDispatchService.validatePointDispatch(pointCodes, subCode);
-        } catch (IllegalArgumentException e) {
+            CenterTaskCommandItem command = new CenterTaskCommandItem();
+            command.setType("101");
+            command.setTask_code(taskCode);
+            command.setTask_name(taskName);
+            command.setDevice_level(3);
+            command.setDevice_list(pointCodes);
+            command.setFixed_start_time(fixedStartTime);
+            command.setIsenable("0");
+            CenterOrdinaryTaskEntity record = centerPatrolService.accept(command, subCode.trim(), centerCode);
+            response.setCode(200);
+            response.setSuccess(true);
+            response.setMsg("已按上级下发路径持久化，计划ID=" + (record == null ? null : record.getUpperPlanId())
+                    + "，执行ID=" + (record == null ? null : record.getId())
+                    + "，可在EUA计划列表重复立即下发");
+            return response;
+        } catch (IllegalArgumentException | IllegalStateException e) {
             response.setCode(400);
             response.setSuccess(false);
             response.setMsg(e.getMessage());
             return response;
         }
-        centerTaskHandler.addScheduledTask(5, taskCode, fixedStartTime, pointCodes, taskName, subCode);
-        response.setCode(200);
-        response.setSuccess(true);
-        response.setMsg("定时任务已加入Redis调度，" + fixedStartTime + " 到点后由扫描器执行EUA下发");
-        return response;
     }
 }

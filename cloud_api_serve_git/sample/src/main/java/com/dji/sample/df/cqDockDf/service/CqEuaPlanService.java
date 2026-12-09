@@ -146,8 +146,7 @@ public class CqEuaPlanService {
             com.dji.sample.df.centerOrdinary.CenterOrdinaryTaskEntity task = centerTasks.selectById(upper.getExecutionId());
             if (task != null) { plan.setExecutionStatus(task.getStatus()); plan.setFixedStartTime(task.getFixedStartTime()); }
         }
-        plan.setCanDispatch(Integer.valueOf(0).equals(upper.getIsenable()) && upper.getExecutionId() != null
-                && Objects.equals(upper.getExecutionId(),frozen.getId()) && "SCHEDULED".equals(plan.getExecutionStatus()));
+        plan.setCanDispatch(centerPatrolService.canImmediate(upper));
         plan.setCanDelete(Integer.valueOf(0).equals(upper.getIsenable()));
     }
 
@@ -208,14 +207,18 @@ public class CqEuaPlanService {
     }
 
     public CqDockTaskDispatchResult executePatrol(Long id, Long expectedExecutionId, String workspace) {
+        return executePatrol(id, expectedExecutionId, workspace, null);
+    }
+
+    public CqDockTaskDispatchResult executePatrol(Long id, Long expectedExecutionId, String workspace, String requestId) {
         CqEuaPlanEntity plan = cqEuaPlanMapper.selectById(id);
         if (plan == null || !"PATROL".equals(plan.getPlanSource())) throw new IllegalArgumentException("巡视计划不存在");
-        com.dji.sample.df.centerOrdinary.CenterOrdinaryTaskEntity result = centerPatrolService.immediateEua(plan,expectedExecutionId,workspace);
+        com.dji.sample.df.centerOrdinary.CenterOrdinaryTaskEntity result = centerPatrolService.immediateEua(plan,expectedExecutionId,workspace,requestId);
         CqDockTaskDispatchResult response = new CqDockTaskDispatchResult();
         response.setTaskCode(result == null ? plan.getPatrolTaskCode() : result.getTaskCode());
         response.setTaskName(result == null ? plan.getPlanName() : result.getTaskName());
         response.setEuaTaskId(result == null ? null : result.getEuaTaskId()); response.setSuccess(result != null);
-        response.setResponseMsg(result == null ? "立即下发未确认，禁止重复重试" : "已消费原定时安排"); return response;
+        response.setResponseMsg(result == null ? "立即下发未确认，禁止重复重试" : "已创建立即执行记录，按定时安排消费规则处理"); return response;
     }
 
     public void delete(Long id, String workspace) {
@@ -281,6 +284,11 @@ public class CqEuaPlanService {
 
     public CqDockTaskDispatchResult executePatrolPlan(CqEuaPlanEntity plan, String fixedStartTime,
             java.util.function.Consumer<CqDockTaskRecordEntity> bindPrepared) {
+        return executePatrolPlan(plan, fixedStartTime, false, bindPrepared);
+    }
+
+    public CqDockTaskDispatchResult executePatrolPlan(CqEuaPlanEntity plan, String fixedStartTime, boolean repeated,
+            java.util.function.Consumer<CqDockTaskRecordEntity> bindPrepared) {
         if (!"PATROL".equals(plan.getPlanSource()) || plan.getId() == null
                 || !StringUtils.hasText(plan.getPatrolTaskCode())) {
             throw new IllegalArgumentException("巡视计划来源或原始任务编码无效");
@@ -290,15 +298,17 @@ public class CqEuaPlanService {
         preparation.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         // Claim and task intent must commit together, before the EUA HTTP endpoint can observe them.
         CqDockTaskRecordEntity prepared = preparation.execute(status -> {
-            int claimed = cqEuaPlanMapper.update(null,
-                    new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<CqEuaPlanEntity>()
-                            .eq(CqEuaPlanEntity::getId, plan.getId())
-                            .isNull(CqEuaPlanEntity::getLastTaskCode)
-                            .set(CqEuaPlanEntity::getLastTaskCode, plan.getPatrolTaskCode())
-                            .set(CqEuaPlanEntity::getLastExecuteStatus, 2)
-                            .set(CqEuaPlanEntity::getLastExecuteMsg, "下发准备已持久化，请勿重复下发；中断后需核实EUA接收情况")
-                            .set(CqEuaPlanEntity::getUpdateTime, new Date()));
-            if (claimed != 1) return null;
+            if (!repeated) {
+                int claimed = cqEuaPlanMapper.update(null,
+                        new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<CqEuaPlanEntity>()
+                                .eq(CqEuaPlanEntity::getId, plan.getId())
+                                .isNull(CqEuaPlanEntity::getLastTaskCode)
+                                .set(CqEuaPlanEntity::getLastTaskCode, plan.getPatrolTaskCode())
+                                .set(CqEuaPlanEntity::getLastExecuteStatus, 2)
+                                .set(CqEuaPlanEntity::getLastExecuteMsg, "下发准备已持久化，请勿重复下发；中断后需核实EUA接收情况")
+                                .set(CqEuaPlanEntity::getUpdateTime, new Date()));
+                if (claimed != 1) return null;
+            }
             CqDockTaskRecordEntity record = cqDockTaskDispatchService.preparePatrolPlan(plan);
             bindPrepared.accept(record);
             return record;

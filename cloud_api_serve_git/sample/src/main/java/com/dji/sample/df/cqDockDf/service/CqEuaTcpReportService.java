@@ -188,7 +188,7 @@ public class CqEuaTcpReportService {
     private static String operationStatus(Integer mode) {
         if (mode == null) return null;
         if (mode == 0) return "1"; // 待机 -> 空闲
-        if (mode == 5) return "2"; // 航线飞行 -> 巡视
+        if (mode == 5 || mode == 21) return "2"; // 航线飞行/进离场航线飞行 -> 巡视
         return null;
     }
 
@@ -197,7 +197,7 @@ public class CqEuaTcpReportService {
         switch (mode) {
             case 0: return "1"; // 待机 -> 待命
             case 1: case 2: return "2"; // 起飞准备/准备完毕 -> 准备起飞
-            case 4: case 5: case 6: case 7: case 8: return "3"; // 自动起飞、航线/拍照/跟随/避让 -> 飞行中
+            case 4: case 5: case 6: case 7: case 8: case 21: return "3"; // 自动起飞、航线/拍照/跟随/避让、进离场航线 -> 飞行中
             case 9: return "4"; // 自动返航 -> 返航
             case 10: case 11: case 12: return "5"; // 自动/强制/三桨叶降落 -> 着陆
             default: return null; // 手动/摇杆模式不能证明已离地；升级、未连接等不推断飞行状态

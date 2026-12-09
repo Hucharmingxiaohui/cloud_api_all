@@ -87,7 +87,7 @@ public class CqEuaPlanController {
     public Result patrolExecute(@RequestBody CqEuaPlanExecuteRequest request,javax.servlet.http.HttpServletRequest http) {
         try {
             if (request==null || request.getPlanId()==null) return Result.error("计划ID不能为空");
-            return Result.success(cqEuaPlanService.executePatrol(request.getPlanId(),request.getExecutionId(),workspace(http)));
+            return Result.success(cqEuaPlanService.executePatrol(request.getPlanId(),request.getExecutionId(),workspace(http),request.getRequestId()));
         } catch (IllegalArgumentException | IllegalStateException e) { return Result.error(e.getMessage()); }
     }
 

@@ -21,12 +21,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.*;
 
 /** Plan lock serializes admission and enable/disable; flight calls occur only after a committed claim. */
 @Service
 @Slf4j
 public class CenterPatrolService {
+    private static final ZoneId SCHEDULE_ZONE = ZoneId.of("Asia/Shanghai");
     private final CenterPatrolPlanMapper plans;
     private final CenterOrdinaryTaskMapper tasks;
     private final CenterOrdinaryTaskService ordinary;
@@ -102,6 +105,7 @@ public class CenterPatrolService {
             p.setTaskName(c.getTask_name()); p.setCommandJson(JSON.toJSONString(c)); p.setIsenable(0);
             p.setWorkspaceId(record.getWorkspaceId()); p.setExecutionId(record.getId());
             p.setScheduleMode("FIXED"); p.setRuleSummary(schedule.summary()); p.setNextTime(time);
+            p.setFrozenJson(JSON.toJSONString(record));
             if (plans.updateById(p)!=1) throw new IllegalStateException("上级计划保存失败");
             log.info("上级巡视计划已冻结: planId={}, taskCode={}, executionRecordId={}, planType={}",p.getId(),p.getTaskCode(),record.getId(),record.getPlanType());
             return record;
@@ -152,7 +156,8 @@ public class CenterPatrolService {
                 // 仅替换从未领取的未来安排；已经领取的执行记录和快照绝不修改。
                 Long id = record.getId();
                 record = JSON.parseObject(p.getFrozenJson(), CenterOrdinaryTaskEntity.class);
-                record.setId(id); record.setUpperPlanId(p.getId()); record.setScheduledTime(next);
+                record.setId(id); record.setUpperPlanId(p.getId()); record.setExecutionKind(CenterOrdinaryTaskEntity.KIND_SCHEDULED);
+                record.setRequestKey("SCHEDULED:" + next); record.setScheduledTime(next);
                 record.setFixedStartTime(CenterPatrolSchedule.format(next)); record.setStatus("SCHEDULED");
                 if (tasks.updateById(record)!=1) throw new IllegalStateException("未来安排快照更新失败");
                 break;
@@ -164,7 +169,8 @@ public class CenterPatrolService {
             }
             if (record == null) {
                 record = JSON.parseObject(p.getFrozenJson(), CenterOrdinaryTaskEntity.class);
-                record.setId(null); record.setUpperPlanId(p.getId()); record.setScheduledTime(next);
+                record.setId(null); record.setUpperPlanId(p.getId()); record.setExecutionKind(CenterOrdinaryTaskEntity.KIND_SCHEDULED);
+                record.setRequestKey("SCHEDULED:" + next); record.setScheduledTime(next);
                 record.setFixedStartTime(CenterPatrolSchedule.format(next)); record.setStatus("SCHEDULED");
                 if (tasks.insert(record)!=1) throw new IllegalStateException("周期安排保存失败");
                 break;
@@ -217,6 +223,7 @@ public class CenterPatrolService {
         if(time<=System.currentTimeMillis()) throw new IllegalArgumentException("定时时间已过期，禁止补飞");
         CenterOrdinaryTaskEntity r=new CenterOrdinaryTaskEntity();
         r.setSubCode(sub);r.setTaskCode(c.getTask_code());r.setTaskName(c.getTask_name());r.setScheduledTime(time);
+        r.setExecutionKind(CenterOrdinaryTaskEntity.KIND_SCHEDULED);r.setRequestKey("SCHEDULED:"+time);
         r.setFixedStartTime(c.getFixed_start_time());r.setStatus("SCHEDULED");r.setPlanType(type);
         r.setWorkspaceId(template.getWorkspaceId());r.setPlanId(template.getPlanId());r.setRouteId(template.getFileId());
         r.setPlanConfig(JSON.toJSONString(template));r.setPointCodes(codes);r.setPointSnapshot(snapshot);
@@ -238,6 +245,7 @@ public class CenterPatrolService {
             throw new IllegalArgumentException("EUA巡视计划已领取，请核验原执行，禁止以新安排重复下发");
         CenterOrdinaryTaskEntity r=new CenterOrdinaryTaskEntity();
         r.setSubCode(sub);r.setTaskCode(c.getTask_code());r.setTaskName(c.getTask_name());r.setScheduledTime(time);
+        r.setExecutionKind(CenterOrdinaryTaskEntity.KIND_SCHEDULED);r.setRequestKey("SCHEDULED:"+time);
         r.setFixedStartTime(c.getFixed_start_time());r.setStatus("SCHEDULED");r.setPlanType(5);
         r.setWorkspaceId(available.get(0).getWorkspaceId());r.setPlanId(snapshot.getId().toString());r.setRouteId(snapshot.getRouteId());
         r.setPlanConfig(JSON.toJSONString(snapshot));r.setPointCodes(snapshot.getPointCodes());r.setPointSnapshot(snapshot.getPointCodes());
@@ -254,7 +262,9 @@ public class CenterPatrolService {
 
     public CenterOrdinaryTaskEntity requireEuaMapping(CqEuaPlanEntity eua, String workspace) {
         List<CenterOrdinaryTaskEntity> linked = tasks.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<CenterOrdinaryTaskEntity>()
-                .eq(CenterOrdinaryTaskEntity::getPlanType, 5).eq(CenterOrdinaryTaskEntity::getPlanId, eua.getId().toString()));
+                .eq(CenterOrdinaryTaskEntity::getPlanType, 5).eq(CenterOrdinaryTaskEntity::getPlanId, eua.getId().toString())
+                .and(w -> w.eq(CenterOrdinaryTaskEntity::getExecutionKind, CenterOrdinaryTaskEntity.KIND_SCHEDULED)
+                        .or().isNull(CenterOrdinaryTaskEntity::getExecutionKind)));
         if (linked.size()!=1) throw new IllegalArgumentException("EUA冻结安排不存在或映射不唯一，禁止猜测");
         CenterOrdinaryTaskEntity r=linked.get(0);
         CenterPatrolPlan p=r.getUpperPlanId()==null ? null : plans.selectById(r.getUpperPlanId());
@@ -278,7 +288,9 @@ public class CenterPatrolService {
         if (upper.size()!=1) throw new IllegalArgumentException("上级计划映射不唯一，拒绝猜测");
         List<CenterOrdinaryTaskEntity> linked=tasks.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<CenterOrdinaryTaskEntity>()
                 .eq(CenterOrdinaryTaskEntity::getPlanType,5).eq(CenterOrdinaryTaskEntity::getUpperPlanId,upper.get(0).getId())
-                .eq(CenterOrdinaryTaskEntity::getPlanId,eua.getId().toString()));
+                .eq(CenterOrdinaryTaskEntity::getPlanId,eua.getId().toString())
+                .and(w -> w.eq(CenterOrdinaryTaskEntity::getExecutionKind, CenterOrdinaryTaskEntity.KIND_SCHEDULED)
+                        .or().isNull(CenterOrdinaryTaskEntity::getExecutionKind)));
         if(linked.isEmpty()) throw new IllegalArgumentException("EUA冻结安排不存在");
         CenterOrdinaryTaskEntity latest=Collections.max(linked,Comparator.comparing(CenterOrdinaryTaskEntity::getId));
         validateEuaMapping(eua,latest,upper.get(0),workspace,false);
@@ -297,16 +309,22 @@ public class CenterPatrolService {
     }
 
     public CenterOrdinaryTaskEntity immediateEua(CqEuaPlanEntity eua, Long expected, String workspace) {
+        return immediateEua(eua, expected, workspace, null);
+    }
+
+    public CenterOrdinaryTaskEntity immediateEua(CqEuaPlanEntity eua, Long expected, String workspace, String requestId) {
         CenterOrdinaryTaskEntity initial=requireEuaMapping(eua,workspace);
         if (expected==null || !Objects.equals(expected,initial.getId())) throw new IllegalArgumentException("冻结执行安排已变化，请刷新页面");
-        tx.executeWithoutResult(s->{
+        String requestKey=StringUtils.hasText(requestId) ? "LOCAL:"+requestId.trim() : "LOCAL:"+UUID.randomUUID();
+        boolean[] fresh={false};
+        CenterOrdinaryTaskEntity claimed=tx.execute(s->{
             CenterPatrolPlan p=plans.lock(initial.getUpperPlanId());
             CenterOrdinaryTaskEntity r=requireEuaMapping(eua,workspace);
             validateEuaMapping(eua,r,p,workspace,true);
-            if (!Integer.valueOf(0).equals(p.getIsenable())) throw new IllegalArgumentException("上级计划未启用或已删除");
-            if (!"SCHEDULED".equals(r.getStatus())) throw new IllegalArgumentException("安排已领取或已执行，禁止重复下发");
+            return claimImmediateLocked(p, requestKey, expected, fresh);
         });
-        return dispatch(expected,true);
+        if (!fresh[0]) return existingImmediate(claimed);
+        return dispatchImmediate(claimed);
     }
 
     private void changeLocked(CenterPatrolPlan p,int state) {
@@ -341,28 +359,139 @@ public class CenterPatrolService {
         return immediate(center, code, null);
     }
 
+    public boolean canImmediate(CenterPatrolPlan p) {
+        return p!=null && Integer.valueOf(0).equals(p.getIsenable())
+                && (p.getExecutionId()!=null || StringUtils.hasText(p.getFrozenJson()))
+                && tasks.active(p.getId())==0;
+    }
+
     public CenterOrdinaryTaskEntity immediate(String center,String code,String commandKey) {
         List<CenterPatrolPlan> candidates=plans.controlCandidates(center,code);
         if(candidates.size()!=1) throw new IllegalArgumentException("任务未下发或跨厂站编码歧义，拒绝立即执行");
         CenterPatrolPlan p=candidates.get(0);
-        Long id = tx.execute(s -> {
+        boolean[] fresh={false};
+        CenterOrdinaryTaskEntity claimed=tx.execute(s -> {
             CenterPatrolPlan locked = plans.lock(p.getId());
-            if (StringUtils.hasText(commandKey)) {
-                Long prior = plans.commandExecution(locked.getId(), commandKey);
-                if (prior != null) return prior;
-            } else if ("CYCLE".equals(locked.getScheduleMode())) {
-                throw new IllegalArgumentException("周期立即执行缺少稳定消息身份Time/SendCode，无法区分重发与新命令，拒绝消费");
-            }
-            if (!Integer.valueOf(0).equals(locked.getIsenable()) || locked.getExecutionId()==null)
-                throw new IllegalArgumentException("任务未启用或无后续安排");
-            if (StringUtils.hasText(commandKey) && plans.rememberCommand(locked.getId(),commandKey,locked.getExecutionId())!=1)
-                throw new IllegalStateException("立即命令身份持久化失败");
-            return locked.getExecutionId();
+            return claimImmediateLocked(locked, commandKey, null, fresh);
         });
-        return dispatch(id,true);
+        if (!fresh[0]) return existingImmediate(claimed);
+        return dispatchImmediate(claimed);
+    }
+
+    /**
+     * 立即执行不再直接领取唯一的定时记录，而是写入独立的 IMMEDIATE 记录；
+     * 首次提前立即执行才消费当天/当前定时点，后续立即执行不推进周期。
+     */
+    private CenterOrdinaryTaskEntity claimImmediateLocked(CenterPatrolPlan locked, String requestKey, Long expected, boolean[] fresh) {
+        if (locked==null) throw new IllegalArgumentException("任务不存在");
+        if (StringUtils.hasText(requestKey)) {
+            Long prior = plans.commandExecution(locked.getId(), requestKey);
+            if (prior != null) {
+                fresh[0]=false;
+                return tasks.selectById(prior);
+            }
+        } else if ("CYCLE".equals(locked.getScheduleMode())) {
+            throw new IllegalArgumentException("周期立即执行缺少稳定消息身份Time/SendCode，无法区分重发与新命令，拒绝消费");
+        }
+        if (!Integer.valueOf(0).equals(locked.getIsenable()))
+            throw new IllegalArgumentException("任务未启用或已删除");
+        if (expected!=null && !Objects.equals(expected,locked.getExecutionId()))
+            throw new IllegalArgumentException("冻结执行安排已变化，请刷新页面");
+        if (tasks.active(locked.getId())>0)
+            throw new IllegalStateException("存在执行中或未确认的立即任务，禁止重复起飞");
+
+        long now=System.currentTimeMillis();
+        CenterOrdinaryTaskEntity occurrence=scheduledOccurrence(locked,now);
+        CenterOrdinaryTaskEntity template=immediateTemplate(locked,occurrence);
+        String key=StringUtils.hasText(requestKey) ? requestKey : "LOCAL:"+UUID.randomUUID();
+        CenterOrdinaryTaskEntity run=createImmediateRun(locked,template,occurrence,key,now);
+        if (StringUtils.hasText(requestKey) && plans.rememberCommand(locked.getId(),requestKey,run.getId())!=1)
+            throw new IllegalStateException("立即命令身份持久化失败");
+        consumeOccurrence(locked,occurrence,now);
+        fresh[0]=true;
+        log.info("立即执行记录已创建: planId={}, recordId={}, requestKey={}, scheduledTime={}",
+                locked.getId(),run.getId(),key,run.getScheduledTime());
+        return run;
+    }
+
+    private CenterOrdinaryTaskEntity scheduledOccurrence(CenterPatrolPlan p,long now) {
+        if ("CYCLE".equals(p.getScheduleMode())) {
+            long from=Instant.ofEpochMilli(now).atZone(SCHEDULE_ZONE).toLocalDate()
+                    .atStartOfDay(SCHEDULE_ZONE).toInstant().toEpochMilli();
+            long to=from+24*60*60*1000L-1;
+            return tasks.findScheduledBetween(p.getId(),from,to);
+        }
+        return p.getExecutionId()!=null ? tasks.selectById(p.getExecutionId()) : tasks.findScheduled(p.getId());
+    }
+
+    private CenterOrdinaryTaskEntity immediateTemplate(CenterPatrolPlan p,CenterOrdinaryTaskEntity occurrence) {
+        CenterOrdinaryTaskEntity template=StringUtils.hasText(p.getFrozenJson())
+                ? JSON.parseObject(p.getFrozenJson(),CenterOrdinaryTaskEntity.class) : occurrence;
+        if (template==null) throw new IllegalArgumentException("计划缺少冻结快照，无法立即执行");
+        return template;
+    }
+
+    private CenterOrdinaryTaskEntity createImmediateRun(CenterPatrolPlan p,CenterOrdinaryTaskEntity template,
+            CenterOrdinaryTaskEntity occurrence,String requestKey,long now) {
+        CenterOrdinaryTaskEntity run=JSON.parseObject(JSON.toJSONString(template),CenterOrdinaryTaskEntity.class);
+        if (run==null) throw new IllegalArgumentException("计划冻结快照无效，无法立即执行");
+        run.setId(null);
+        run.setUpperPlanId(p.getId());
+        run.setExecutionKind(CenterOrdinaryTaskEntity.KIND_IMMEDIATE);
+        run.setRequestKey(requestKey);
+        run.setStatus("DISPATCHING");
+        run.setClaimedTime(now);
+        run.setScheduledTime(occurrence!=null ? occurrence.getScheduledTime() : template.getScheduledTime());
+        run.setFixedStartTime(CenterPatrolSchedule.format(now));
+        run.setJobId(null);
+        run.setEuaRecordId(null);
+        run.setEuaTaskId(null);
+        run.setResultSnapshot(null);
+        run.setStatusReportKey(null);
+        run.setStatusReportTime(null);
+        run.setMessage("立即执行已领取，等待下发");
+        if (tasks.insert(run)!=1) throw new IllegalStateException("立即执行记录保存失败");
+        return run;
+    }
+
+    /** 只有提前于当前定时点才消费；周期只消费当天，后续立即执行不动下一周期。 */
+    private void consumeOccurrence(CenterPatrolPlan p,CenterOrdinaryTaskEntity occurrence,long now) {
+        if (occurrence==null || !"SCHEDULED".equals(occurrence.getStatus())
+                || occurrence.getScheduledTime()<=now) return;
+        if ("CYCLE".equals(p.getScheduleMode())) {
+            long from=Instant.ofEpochMilli(now).atZone(SCHEDULE_ZONE).toLocalDate()
+                    .atStartOfDay(SCHEDULE_ZONE).toInstant().toEpochMilli();
+            if (occurrence.getScheduledTime()<from || occurrence.getScheduledTime()>=from+24*60*60*1000L) return;
+            if (tasks.cancelScheduled(occurrence.getId(),"立即执行提前消费当天定时安排（内部消费，不上报取消）")!=1) return;
+            advance(p,Math.max(now,occurrence.getScheduledTime()));
+            log.info("周期定时安排已被立即执行提前消费: planId={}, scheduledTime={}",p.getId(),occurrence.getScheduledTime());
+        } else {
+            if (tasks.cancelScheduled(occurrence.getId(),"立即执行提前消费原定时安排（内部消费，不上报取消）")!=1) return;
+            p.setNextTime(null);
+            if (plans.updateById(p)!=1) throw new IllegalStateException("固定安排消费保存失败");
+            log.info("固定定时安排已被立即执行提前消费: planId={}, scheduledTime={}",p.getId(),occurrence.getScheduledTime());
+        }
+    }
+
+    private CenterOrdinaryTaskEntity existingImmediate(CenterOrdinaryTaskEntity run) {
+        if (run!=null && Arrays.asList("DISPATCHED","REPORTING","COMPLETED").contains(run.getStatus())) return run;
+        throw new IllegalStateException("原立即执行未完成或结果不确定，禁止重复起飞");
+    }
+
+    private CenterOrdinaryTaskEntity dispatchImmediate(CenterOrdinaryTaskEntity run) {
+        if (run==null) throw new IllegalStateException("立即执行记录不存在");
+        log.info("开始下发立即执行记录: recordId={}, taskCode={}, kind={}",run.getId(),run.getTaskCode(),run.getExecutionKind());
+        if (Integer.valueOf(5).equals(run.getPlanType())) executeEua(run);
+        else ordinary.executeClaimed(run,true);
+        CenterOrdinaryTaskEntity result=tasks.selectById(run.getId());
+        if (result==null || !StringUtils.hasText(result.executionId())
+                || !Arrays.asList("DISPATCHED","REPORTING","COMPLETED").contains(result.getStatus()))
+            throw new IllegalStateException("立即执行已领取或结果不确定，禁止重复起飞");
+        return result;
     }
 
     public CenterOrdinaryTaskEntity dispatch(long id,boolean immediate) {
+        if (immediate) throw new IllegalArgumentException("立即执行必须使用独立执行记录");
         CenterOrdinaryTaskEntity claimed=tx.execute(s->{
             CenterOrdinaryTaskEntity first=tasks.selectById(id);
             if(first==null || first.getUpperPlanId()==null) return null;
@@ -372,7 +501,7 @@ public class CenterPatrolService {
                 log.warn("上级计划存在DISPATCHING/UNKNOWN，阻止继续盲飞: planId={}, recordId={}", p.getId(),id);
                 return null;
             }
-            int count=immediate?tasks.claimImmediate(id,System.currentTimeMillis()):tasks.claim(id,System.currentTimeMillis());
+            int count=tasks.claim(id,System.currentTimeMillis());
             if (count==1) {
                 if ("CYCLE".equals(p.getScheduleMode())) advance(p, Math.max(System.currentTimeMillis(),first.getScheduledTime()));
                 else { p.setNextTime(null); plans.updateById(p); }
@@ -381,40 +510,47 @@ public class CenterPatrolService {
         });
         if(claimed!=null) {
             log.info("上级巡视安排已原子领取: recordId={}, immediate={}",id,immediate);
-            if((!immediate || Integer.valueOf(3).equals(claimed.getPlanType())) && System.currentTimeMillis()-claimed.getScheduledTime()>60_000L)
+            if(System.currentTimeMillis()-claimed.getScheduledTime()>60_000L)
                 tasks.finish(id,"DISPATCHING","EXPIRED","错过定时时间超过60秒，禁止补飞");
             else if(Integer.valueOf(5).equals(claimed.getPlanType())) executeEua(claimed);
-            else ordinary.executeClaimed(claimed,immediate);
+            else ordinary.executeClaimed(claimed,false);
         }
         CenterOrdinaryTaskEntity result=tasks.selectById(id);
-        if(immediate && (result==null || !StringUtils.hasText(result.executionId())
-                || !Arrays.asList("DISPATCHED","REPORTING","COMPLETED").contains(result.getStatus())))
-            throw new IllegalStateException("安排已领取或执行不确定，禁止重复起飞");
         return result;
     }
 
     private void executeEua(CenterOrdinaryTaskEntity r) {
+        boolean[] bound = {false};
+        boolean[] returned = {false};
         try {
             CqEuaPlanEntity snapshot=JSON.parseObject(r.getPlanConfig(),CqEuaPlanEntity.class);
             if(snapshot==null || snapshot.getId()==null || !snapshot.getId().toString().equals(r.getPlanId())
                     || !Objects.equals(snapshot.getPatrolTaskCode(),r.getTaskCode()) || !Objects.equals(snapshot.getSubCode(),r.getSubCode())
                     || !Objects.equals(snapshot.getRouteId(),r.getRouteId()) || !Objects.equals(snapshot.getPointCodes(),r.getPointCodes()))
                 throw new IllegalStateException("EUA执行与冻结计划不一致");
-            var response=euaPlans.executePatrolPlan(snapshot,r.getFixedStartTime(),prepared->{
+            boolean repeated=CenterOrdinaryTaskEntity.KIND_IMMEDIATE.equals(r.getExecutionKind());
+            var response=euaPlans.executePatrolPlan(snapshot,r.getFixedStartTime(),repeated,prepared->{
                 if(prepared.getId()==null || !Objects.equals(prepared.getBusinessId(),r.getTaskCode())
                         || !Objects.equals(prepared.getPlanId(),snapshot.getId())
                         || tasks.bindEuaRecord(r.getId(),prepared.getId())!=1)
                     throw new IllegalStateException("EUA独立执行记录关联失败，尚未调用下级");
+                bound[0]=true;
             });
+            returned[0]=true;
             // 无领取回调意味着独立PATROL计划已被其他链路消费，不可冒领历史执行。
-            CenterOrdinaryTaskEntity bound=tasks.selectById(r.getId());
+            CenterOrdinaryTaskEntity current=tasks.selectById(r.getId());
             if(response==null || !response.isSuccess() || !StringUtils.hasText(response.getEuaTaskId())
-                    || bound.getEuaRecordId()==null || tasks.euaDispatched(r.getId(),response.getEuaTaskId())!=1)
+                    || current==null || current.getEuaRecordId()==null || tasks.euaDispatched(r.getId(),response.getEuaTaskId())!=1)
                 throw new IllegalStateException("EUA下发或真实任务ID关联未确认");
-            log.info("上级EUA执行已关联: taskCode={}, recordId={}, euaRecordId={}, euaTaskId={}",r.getTaskCode(),r.getId(),bound.getEuaRecordId(),response.getEuaTaskId());
+            log.info("上级EUA执行已关联: taskCode={}, recordId={}, euaRecordId={}, euaTaskId={}",r.getTaskCode(),r.getId(),current.getEuaRecordId(),response.getEuaTaskId());
         } catch(Exception ex) {
-            tasks.finish(r.getId(),"DISPATCHING","UNKNOWN","EUA下发或关联未确认，需人工核验，禁止自动重飞");
-            log.error("上级EUA执行未确认，按UNKNOWN隔离；即使仅提交准备记录后中断，也必须人工核验，不自动重试或重新发布: taskCode={}, recordId={}",r.getTaskCode(),r.getId(),ex);
+            if (!returned[0] && !bound[0]) {
+                tasks.finish(r.getId(),"DISPATCHING","FAILED","EUA下发前校验或准备失败，未调用下级；修正后可重新执行");
+                log.error("上级EUA下发前校验或准备失败，未调用下级，按FAILED释放重试: taskCode={}, recordId={}",r.getTaskCode(),r.getId(),ex);
+            } else {
+                tasks.finish(r.getId(),"DISPATCHING","UNKNOWN","EUA下发或关联未确认，需人工核验，禁止自动重飞");
+                log.error("上级EUA执行未确认，按UNKNOWN隔离；即使仅提交准备记录后中断，也必须人工核验，不自动重试或重新发布: taskCode={}, recordId={}",r.getTaskCode(),r.getId(),ex);
+            }
         }
     }
 

@@ -382,13 +382,14 @@ async function executePlan (row: any) {
   actionLoading.value = true
   try {
     try {
-      await ElMessageBox.confirm(`确定下发计划“${row.planName}”的任务吗？${row.planSource === 'PATROL' ? '本操作提前消费原定时安排，到点不会重复下发。' : ''}`, '下发任务', { type: 'warning' })
+      await ElMessageBox.confirm(`确定下发计划“${row.planName}”的任务吗？${row.planSource === 'PATROL' ? '首次提前下发会消费当前定时安排；再次下发为额外执行，不影响下一次定时。' : ''}`, '下发任务', { type: 'warning' })
     } catch { return }
     executingIds.value.push(row.id)
     console.info('EUA计划：开始下发任务', row.id)
-    const res = row.planSource === 'PATROL' ? await executeEuaPatrolPlan(row.id, executionId) : await executeEuaPlan(row.id)
+    const requestId = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const res = row.planSource === 'PATROL' ? await executeEuaPatrolPlan(row.id, executionId, requestId) : await executeEuaPlan(row.id)
     const success = row.planSource === 'PATROL'
-      ? ['DISPATCHED', 'REPORTING', 'COMPLETED'].includes(res.data?.status) && !!res.data?.euaTaskId
+      ? res.data?.success === true && !!res.data?.euaTaskId
       : res.data?.success === true
     if (res.code === 0 && success) {
       ElMessage.success('任务已下发EUA平台')
@@ -408,14 +409,18 @@ async function executePlan (row: any) {
 function canExecute (row: EuaPlanRow) {
   if (actionLoading.value || saving.value || loading.value) return false
   return row.planSource === 'PATROL'
-    ? row.canDispatch === true && !!row.executionId && row.upperState === 0 && !['UNKNOWN', 'COMPLETED', 'DISPATCHED', 'REPORTING'].includes(row.executionStatus || '')
+    ? row.canDispatch === true && !!row.executionId && row.upperState === 0
     : hasPlanPoints(row)
 }
 
 function formatSchedule (row: EuaPlanRow) {
   if (row.planSource !== 'PATROL') return '-'
+  if (row.executionStatus === 'CANCELLED') return '定时已执行'
   const raw = row.fixedStartTime ?? row.scheduledTime
   if (raw == null || raw === '') return '-'
+  if (typeof raw === 'string' && !/^\d+$/.test(raw.trim())) {
+    return raw.trim().replace('T', ' ').slice(0, 19)
+  }
   const date = new Date(Number(raw))
   if (!Number.isFinite(date.getTime())) return '-'
   const pad = (n: number) => String(n).padStart(2, '0')
