@@ -31,7 +31,7 @@ public class CenterPatrolController {
                        @RequestParam(defaultValue="20") int size) {
         return Result.success(plans.selectPage(new Page<>(Math.max(1,page),Math.min(100,Math.max(1,size))),
                 new QueryWrapper<CenterPatrolPlan>().select("id","center_code","sub_code","task_code","task_name","isenable","execution_id","schedule_mode","rule_summary","next_time")
-                        .eq("workspace_id",workspace(request)).orderByDesc("id")));
+                        .eq("workspace_id",workspace(request)).ne("isenable",2).orderByDesc("id")));
     }
     @PostMapping("/{id}/state/{state}")
     public Result state(HttpServletRequest request,@PathVariable long id,@PathVariable int state) {

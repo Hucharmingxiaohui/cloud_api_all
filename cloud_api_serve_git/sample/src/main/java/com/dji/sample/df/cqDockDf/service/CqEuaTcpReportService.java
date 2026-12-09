@@ -19,6 +19,7 @@ import java.util.*;
 @Service
 @Slf4j
 public class CqEuaTcpReportService {
+    private static final long FALLBACK_INTERVAL_SECONDS = 300L;
     private final CqDockUavMonitoringMapper monitoring;
     private final CqEuaDeviceBindingService bindings;
 
@@ -28,6 +29,13 @@ public class CqEuaTcpReportService {
     }
 
     public void send(String type, String sendCode, String receiveCode, PatrolHostSocketClient client) {
+        send(type, sendCode, receiveCode, client, null);
+    }
+
+    /**
+     * intervalSeconds 为上级注册响应下发的上报间隔，用于判定下级心跳是否超时。
+     */
+    public void send(String type, String sendCode, String receiveCode, PatrolHostSocketClient client, Integer intervalSeconds) {
         Class itemClass;
         switch (type) {
             case "2": itemClass = UavHostRunDataItem.class; break;
@@ -37,7 +45,8 @@ public class CqEuaTcpReportService {
             case "21": itemClass = UavHostEnvItem.class; break;
             default: throw new IllegalArgumentException("不支持的EUA上报类型");
         }
-        for (PatrolHostCommand command : build(type)) {
+        long now = System.currentTimeMillis();
+        for (PatrolHostCommand command : build(type, now, timeoutMillis(intervalSeconds))) {
             command.setSendCode(sendCode);
             command.setReceiveCode(receiveCode);
             log.info("【EUA分站TCP上报】类型={}，变电站编码={}，数据项数={}", type, command.getCode(), command.getItems().getItem().size());
@@ -46,11 +55,15 @@ public class CqEuaTcpReportService {
     }
 
     public List<PatrolHostCommand> build(String type) {
+        return build(type, System.currentTimeMillis(), timeoutMillis(null));
+    }
+
+    public List<PatrolHostCommand> build(String type, long now, long heartbeatTimeoutMillis) {
         boolean drone = "2".equals(type) || "1".equals(type) || "21".equals(type);
         String deviceType = drone ? "drone" : "dock";
         String column = drone ? "drone_sn" : "dock_sn";
         List<CqDockUavMonitoringEntity> rows = monitoring.selectList(new QueryWrapper<CqDockUavMonitoringEntity>()
-                .select("id", column, "horizontal_speed", "flight_distance", "battery_level", "vertical_speed", "home_distance", "flight_height", "total_flight_time", "communication_status", "fault_alarm", "operation_status", "drone_mode_code", "nest_door_status", "nest_platform_status", "nest_charge_status", "nest_voltage", "nest_temperature", "nest_humidity", "ambient_temperature", "wind_speed", "rainfall", "drone_raw_data", "dock_raw_data")
+                .select("id", column, "update_time", "horizontal_speed", "flight_distance", "battery_level", "vertical_speed", "home_distance", "flight_height", "total_flight_time", "communication_status", "fault_alarm", "operation_status", "drone_mode_code", "nest_door_status", "nest_platform_status", "nest_charge_status", "nest_voltage", "nest_temperature", "nest_humidity", "ambient_temperature", "wind_speed", "rainfall", "drone_raw_data", "dock_raw_data")
                 .isNotNull(column).ne(column, "").orderByDesc("update_time", "id"));
         Set<String> seen = new HashSet<>();
         Map<String, PatrolHostCommand> commands = new LinkedHashMap<>();
@@ -65,13 +78,14 @@ public class CqEuaTcpReportService {
             PatrolHostCommand command = commands.computeIfAbsent(code, key -> {
                 PatrolHostCommand result = new PatrolHostCommand(); result.setCode(key); result.setType(type); return result;
             });
-            addItems(command, type, sn, row);
+            addItems(command, type, sn, row, now, heartbeatTimeoutMillis);
         }
         commands.values().removeIf(command -> command.getItems() == null || command.getItems().getItem().isEmpty());
         return new ArrayList<>(commands.values());
     }
 
-    private void addItems(PatrolHostCommand command, String type, String sn, CqDockUavMonitoringEntity row) {
+    private void addItems(PatrolHostCommand command, String type, String sn, CqDockUavMonitoringEntity row,
+            long now, long heartbeatTimeoutMillis) {
         JSONObject droneOsd = osd(row.getDroneRawData(), "osdDockDrone");
         JSONObject dockOsd = osd(row.getDockRawData(), "osdDock");
         if ("2".equals(type)) {
@@ -96,7 +110,7 @@ public class CqEuaTcpReportService {
         } else if ("1".equals(type)) {
             // 57号文Type1：1低电量(本地阈值30%)、2通信异常、21故障报警、41运行状态、201飞行状态。
             // 不再把全部非零modeCode视为巡视；控制模式61/控制权81没有可靠来源，暂不上报。
-            String[] values = {batteryStatus(row.getBatteryLevel()), binary(row.getCommunicationStatus()), binary(row.getFaultAlarm()), operationStatus(row.getDroneModeCode()), flightStatus(row.getDroneModeCode())};
+            String[] values = {batteryStatus(row.getBatteryLevel()), communicationStatus(row, now, heartbeatTimeoutMillis), binary(row.getFaultAlarm()), operationStatus(row.getDroneModeCode()), flightStatus(row.getDroneModeCode())};
             String[] types = {"1", "2", "21", "41", "201"};
             for (int i = 0; i < values.length; i++) {
                 UavHostStatusDataItem item = new UavHostStatusDataItem();
@@ -155,6 +169,23 @@ public class CqEuaTcpReportService {
 
     private static String binary(String value) {
         return "0".equals(value) || "1".equals(value) ? value : null;
+    }
+
+    /**
+     * 57号文Type1 type=2：0正常、1异常。下级MQTT持续上报即视为在线，
+     * 超时时间取上级下发的上报间隔的2倍，避免单次抖动把设备判成离线。
+     */
+    static String communicationStatus(CqDockUavMonitoringEntity row, long now, long timeoutMillis) {
+        if (row == null || row.getUpdateTime() == null) return "1";
+        long age = now - row.getUpdateTime().getTime();
+        // update_time 为入库时间，最多允许 60 秒时钟偏差。
+        if (age < -60_000L) age = 0;
+        return age <= timeoutMillis ? "0" : "1";
+    }
+
+    static long timeoutMillis(Integer intervalSeconds) {
+        long seconds = intervalSeconds == null || intervalSeconds <= 0 ? FALLBACK_INTERVAL_SECONDS : intervalSeconds;
+        return seconds * 2 * 1000L;
     }
 
     private static String windDirection(String value) {
