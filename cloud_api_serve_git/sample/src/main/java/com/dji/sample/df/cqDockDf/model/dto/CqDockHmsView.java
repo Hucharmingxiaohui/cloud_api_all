@@ -20,8 +20,12 @@ public class CqDockHmsView {
     private Integer level;
     private Integer module;
     private String message;
-    @JsonProperty("create_time") private Date createTime;
-    @JsonProperty("update_time") private Date updateTime;
+    @JsonProperty("create_time")
+    @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "Asia/Shanghai")
+    private Date createTime;
+    @JsonProperty("update_time")
+    @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "Asia/Shanghai")
+    private Date updateTime;
     @JsonProperty("level_label") private String levelLabel;
     @JsonProperty("module_label") private String moduleLabel;
 

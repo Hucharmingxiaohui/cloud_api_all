@@ -38,7 +38,9 @@ public class CqDockMonitoringView {
     private String ambientTemperature;
     private String windSpeed;
     private String rainfall;
+    @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "Asia/Shanghai")
     private Date createTime;
+    @com.fasterxml.jackson.annotation.JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "Asia/Shanghai")
     private Date updateTime;
     private String stationCode;
 
