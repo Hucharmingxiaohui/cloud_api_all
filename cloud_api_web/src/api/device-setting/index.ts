@@ -12,6 +12,13 @@ export interface PutDevicePropsBody {
   obstacle_avoidance?: ObstacleAvoidance;// 飞行器避障开关设置
 }
 
+export interface ThermalPaletteBody {
+  thermal_current_palette_style: {
+    payload_index: string
+    thermal_current_palette_style: number
+  }
+}
+
 /**
  * 设置设备属性
  * @param params
@@ -19,6 +26,11 @@ export interface PutDevicePropsBody {
  */
 //  /manage/api/v1/devices/{{workspace_id}}/devices/{{device_sn}}/property
 export async function putDeviceProps (deviceSn: string, body: PutDevicePropsBody): Promise<IWorkspaceResponse<{}>> {
+  const resp = await request.put(`${MNG_API_PREFIX}/devices/${workspaceId}/devices/${deviceSn}/property`, body)
+  return resp.data
+}
+
+export async function setThermalPalette (workspaceId: string, deviceSn: string, body: ThermalPaletteBody): Promise<IWorkspaceResponse<{}>> {
   const resp = await request.put(`${MNG_API_PREFIX}/devices/${workspaceId}/devices/${deviceSn}/property`, body)
   return resp.data
 }

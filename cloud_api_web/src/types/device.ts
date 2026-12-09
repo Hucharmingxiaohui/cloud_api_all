@@ -288,6 +288,11 @@ export interface DeviceOsdCamera {
   liveview_world_region: OsdCameraLiveview
 }
 
+export interface DeviceOsdPayload {
+  payload_index: string,
+  thermal_current_palette_style?: number,
+}
+
 export interface DeviceOsd {
   longitude: number,
   latitude: number,
@@ -315,7 +320,8 @@ export interface DeviceOsd {
   height_limit?: number;// 限高设置
   distance_limit_status?: DistanceLimitStatus;// 限远开关
   obstacle_avoidance?: ObstacleAvoidance;// 飞行器避障开关设置
-  cameras?: DeviceOsdCamera[]
+  cameras?: DeviceOsdCamera[],
+  payload?: DeviceOsdPayload[]
 }
 
 export enum NetworkStateTypeEnum {

@@ -311,6 +311,11 @@
             <el-button class="btn" @click="onSwitchCameraMode">模式切换</el-button>
         </div>
         <div class="btn-list">
+            <el-button class="btn" :loading="thermalPaletteLoading" @click="onToggleThermalPalette">
+              红外：{{ thermalPaletteStyle === THERMAL_IRONBOW ? '铁红' : '黑白' }}
+            </el-button>
+        </div>
+        <div class="btn-list">
             <el-button class="btn" @click="onStartCameraRecording">开始录像</el-button>
             <el-button class="btn" @click="onStopCameraRecording">停止录像</el-button>
         </div>
@@ -502,6 +507,8 @@ import DroneControlInfoPanel from '/@/components/g-map/DroneControlInfoPanel.vue
 import { noDebugCmdList as baseCmdList, DeviceCmdItem, DeviceCmd } from '/@/types/device-cmd'
 import { useDockControl } from '/@/components/g-map/use-dock-control'
 import droneSetting from './dock-setting.vue'
+import { setThermalPalette } from '/@/api/device-setting'
+import { ELocalStorageKey } from '/@/types'
 
 const props = defineProps<{
   sn: string,
@@ -509,6 +516,52 @@ const props = defineProps<{
   payloads: null | PayloadInfo[],
   switchLiveLens?:(payloadIndex: string, lens: string) => Promise<void>
 }>()
+
+const THERMAL_BLACK_WHITE = 0
+const THERMAL_IRONBOW = 6
+// 下发目标值仅在设备尚未上报调色盘时兜底显示；OSD 上报后以其为准
+const thermalPalettePending = ref<number | null>(null)
+const thermalPaletteLoading = ref(false)
+const thermalPaletteStyle = computed(() => {
+  if (!payloadSelectInfo.payloadIndex) return THERMAL_BLACK_WHITE
+  const payload = (props.deviceInfo?.device?.payload || [])
+    .find(item => item.payload_index === payloadSelectInfo.payloadIndex)
+  const reported = payload?.thermal_current_palette_style
+  if (typeof reported === 'number') return reported
+  return thermalPalettePending.value ?? THERMAL_BLACK_WHITE
+})
+
+async function onToggleThermalPalette () {
+  if (!checkPayloadAuth(payloadSelectInfo.controlSource)) return
+  if (!payloadSelectInfo.payloadIndex) {
+    message.error('未选中红外负载')
+    return
+  }
+  const workspaceId = localStorage.getItem(ELocalStorageKey.WorkspaceId) || ''
+  if (!workspaceId) {
+    message.error('未找到当前工作空间')
+    return
+  }
+  const nextStyle = thermalPaletteStyle.value === THERMAL_IRONBOW
+    ? THERMAL_BLACK_WHITE
+    : THERMAL_IRONBOW
+  thermalPaletteLoading.value = true
+  try {
+    const result = await setThermalPalette(workspaceId, props.sn, {
+      thermal_current_palette_style: {
+        payload_index: payloadSelectInfo.payloadIndex,
+        thermal_current_palette_style: nextStyle
+      }
+    })
+    if (result.code !== 0) throw new Error(result.message || '红外调色盘切换失败')
+    thermalPalettePending.value = nextStyle
+    message.success(nextStyle === THERMAL_IRONBOW ? '已切换为铁红模式' : '已切换为黑白模式')
+  } catch (error: any) {
+    message.error(error?.message || '红外调色盘切换失败')
+  } finally {
+    thermalPaletteLoading.value = false
+  }
+}
 
 // 电量：优先飞机 -> 兜底用 Dock 读数 -> 无则 null
 const batteryPct = computed(() => {

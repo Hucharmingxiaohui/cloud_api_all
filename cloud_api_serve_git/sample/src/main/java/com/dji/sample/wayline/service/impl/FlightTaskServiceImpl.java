@@ -93,8 +93,6 @@ public class FlightTaskServiceImpl extends AbstractWaylineService implements IFl
     @Autowired
     private IDroneBatteryGuardService droneBatteryGuardService;
 
-    @Autowired
-    private MissionThermalPaletteService missionThermalPaletteService;
 
     @Autowired
     private IWaylineRedisService waylineRedisService;
@@ -357,21 +355,6 @@ public class FlightTaskServiceImpl extends AbstractWaylineService implements IFl
             saveFrogJumpTaskPair(waylineJob, createJobParam);
         }
 
-        if (TaskTypeEnum.IMMEDIATE == waylineJob.getTaskType() && !isFrogJumpMode(createJobParam)) {
-            try {
-                missionThermalPaletteService.powerOnBeforePrepare(waylineJob.getDockSn());
-            } catch (RuntimeException ex) {
-                waylineJobService.updateJob(WaylineJobDTO.builder()
-                        .workspaceId(waylineJob.getWorkspaceId()).jobId(waylineJob.getJobId())
-                        .executeTime(LocalDateTime.now()).completedTime(LocalDateTime.now())
-                        .status(WaylineJobStatusEnum.FAILED.getVal()).build());
-                log.error("Thermal palette power-on preflight failed; job={}, dock={}: {}",
-                        waylineJob.getJobId(), waylineJob.getDockSn(), ex.getMessage(), ex);
-                throw new IllegalStateException("Thermal palette preflight failed; flight was not prepared: "
-                        + ex.getMessage(), ex);
-            }
-        }
-
         boolean isSuccess = isFrogJumpMode(createJobParam)
                 ? this.prepareFrogJumpFlightTask(waylineJob, createJobParam)
                 : this.prepareFlightTask(waylineJob);
@@ -530,17 +513,6 @@ public class FlightTaskServiceImpl extends AbstractWaylineService implements IFl
         }
 
         WaylineJobDTO job = waylineJob.get();
-
-        try {
-            missionThermalPaletteService.beforeExecute(job.getDockSn());
-        } catch (RuntimeException ex) {
-            waylineJobService.updateJob(WaylineJobDTO.builder()
-                    .workspaceId(workspaceId).jobId(jobId)
-                    .executeTime(LocalDateTime.now()).completedTime(LocalDateTime.now())
-                    .status(WaylineJobStatusEnum.FAILED.getVal()).build());
-            log.error("Thermal palette preflight failed; job={}, dock={}: {}", jobId, job.getDockSn(), ex.getMessage());
-            throw new IllegalStateException("Thermal palette preflight failed; flight was not executed: " + ex.getMessage(), ex);
-        }
 
         HttpResultResponse batteryCheck = droneBatteryGuardService.checkDockDroneBattery(job.getDockSn());
         if (batteryCheck.getCode() != HttpResultResponse.CODE_SUCCESS) {
