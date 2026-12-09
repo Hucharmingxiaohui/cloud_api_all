@@ -129,12 +129,16 @@ public class MediaServiceImpl extends AbstractMediaService implements IMediaServ
 
         String jobId = callback.getFile().getExt().getFlightId();
 
-        Optional<DeviceDTO> deviceOpt = deviceRedisService.getDeviceOnline(request.getGateway());
+        Optional<DeviceDTO> deviceOpt = onlineDevice(request.getGateway());
         MediaFileCountDTO mediaFileCount = mediaRedisService.getMediaCount(request.getGateway(), jobId);
         // duplicate data
-        if (deviceOpt.isEmpty()
-                || (Objects.nonNull(mediaFileCount) && request.getBid().equals(mediaFileCount.getBid())
-                && request.getTid().equals(mediaFileCount.getTid()))) {
+        if (Objects.nonNull(mediaFileCount) && request.getBid().equals(mediaFileCount.getBid())
+                && request.getTid().equals(mediaFileCount.getTid())) {
+            return new TopicEventsResponse<MqttReply>().setData(MqttReply.success());
+        }
+        if (deviceOpt.isEmpty()) {
+            log.error("媒体回传时找不到机场设备，已跳过本次文件: gateway={}, jobId={}, bid={}",
+                    request.getGateway(), jobId, request.getBid());
             return new TopicEventsResponse<MqttReply>().setData(MqttReply.success());
         }
 
@@ -147,6 +151,27 @@ public class MediaServiceImpl extends AbstractMediaService implements IMediaServ
 
         notifyUploadedCount(mediaFileCount, request, jobId, device);
         return new TopicEventsResponse<MqttReply>().setData(MqttReply.success());
+    }
+
+    /**
+     * 在线记录只存 Redis 且 60 秒无心跳即过期，回传期间心跳中断会导致整批照片被丢弃。
+     * 先查 Redis，未命中再用数据库设备记录兜底，保证仍能确定工作空间与子设备 SN。
+     */
+    private Optional<DeviceDTO> onlineDevice(String gateway) {
+        if (!StringUtils.hasText(gateway)) {
+            return Optional.empty();
+        }
+        Optional<DeviceDTO> online = deviceRedisService.getDeviceOnline(gateway);
+        if (online.isPresent()) {
+            return online;
+        }
+        Optional<DeviceDTO> stored = deviceService.getDeviceBySn(gateway);
+        if (stored.isPresent()) {
+            log.warn("机场在线记录已过期，改用数据库设备记录处理媒体回传: gateway={}", gateway);
+        } else {
+            log.error("机场在线记录与数据库设备记录均不存在: gateway={}", gateway);
+        }
+        return stored;
     }
 
     @Override
