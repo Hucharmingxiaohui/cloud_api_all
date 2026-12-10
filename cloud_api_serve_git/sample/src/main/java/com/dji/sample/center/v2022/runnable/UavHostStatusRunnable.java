@@ -59,7 +59,7 @@ public class UavHostStatusRunnable extends IntervalBaseRunnable {
      */
     private void intervalRunData() {
         if (euaReportService.isEuaDataEnabled()) {
-            SpringUtils.getBean(com.dji.sample.df.cqDockDf.service.CqEuaTcpReportService.class).send("1", patrolHostCode, centerCode, patrolHostSocketClient);
+            SpringUtils.getBean(com.dji.sample.df.cqDockDf.service.CqEuaTcpReportService.class).send("1", patrolHostCode, centerCode, patrolHostSocketClient, intervalSeconds);
             return;
         }
         PatrolHostCommand commandData = new PatrolHostCommand();

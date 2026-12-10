@@ -36,7 +36,7 @@ public class EventsRouter {
                 .from(ChannelName.INBOUND_EVENTS)
                 .transform(Message.class, source -> {
                     try {
-                        TopicEventsRequest data = Common.getObjectMapper().readValue((byte[]) source.getPayload(), TopicEventsRequest.class);
+                        TopicEventsRequest data = Common.getObjectMapper().readValue(decodeUtf8Lenient((byte[]) source.getPayload()), TopicEventsRequest.class);
                         String topic = String.valueOf(source.getHeaders().get(MqttHeaders.RECEIVED_TOPIC));
                         return data.setFrom(topic.substring((THING_MODEL_PRE + PRODUCT).length(), topic.indexOf(EVENTS_SUF)))
                                 .setData(Common.getObjectMapper().convertValue(data.getData(), EventsMethodEnum.find(data.getMethod()).getClassType()));
@@ -50,6 +50,22 @@ public class EventsRouter {
                                 Arrays.stream(EventsMethodEnum.values()).forEach(
                                 methodEnum -> mapping.channelMapping(methodEnum, methodEnum.getChannelName())))
                 .get();
+    }
+
+    /**
+     * 机场回传的媒体文件名含中文时，个别固件会按字节截断 UTF-8 多字节字符，
+     * 严格解码会抛 "Invalid UTF-8 middle byte" 并丢弃整条事件（media_download_track 丢失导致上传计数一直为 0）。
+     * 这里只把非法字节替换为替换字符，JSON 结构与字段解析保持原样，避免丢掉整个事件。
+     */
+    static String decodeUtf8Lenient(byte[] payload) {
+        java.nio.charset.CharsetDecoder decoder = java.nio.charset.StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPLACE)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPLACE);
+        try {
+            return decoder.decode(java.nio.ByteBuffer.wrap(payload)).toString();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            return new String(payload, java.nio.charset.StandardCharsets.UTF_8);
+        }
     }
 
     @Bean
