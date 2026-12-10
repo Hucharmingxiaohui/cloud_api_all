@@ -479,6 +479,9 @@ public class FlightTaskServiceImpl extends AbstractWaylineService implements IFl
             flightTask.setExecutableConditions(waylineJob.getConditions().getExecutableConditions());
         }
 
+        // The palette may have been requested while the aircraft was powered off; apply it now so
+        // this task flies with the expected palette instead of being rejected or delayed.
+        waylineJobService.applyPendingThermalPalette(targetDockSn);
         TopicServicesResponse<ServicesReplyData> serviceReply = abstractWaylineService.flighttaskPrepare(
                 SDKManager.getDeviceSDK(targetDockSn), flightTask);
         log.info("Prepare task reply: flightId={}, targetName={}, targetDockSn={}, result={}",

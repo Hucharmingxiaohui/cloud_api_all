@@ -8,6 +8,8 @@ import com.dji.sample.component.mqtt.model.EventsReceiver;
 import com.dji.sample.component.websocket.model.BizCodeEnum;
 import com.dji.sample.component.websocket.service.IWebSocketMessageService;
 import com.dji.sample.control.model.enums.DroneAuthorityEnum;
+import com.dji.sample.component.redis.RedisConst;
+import com.dji.sample.component.redis.RedisOpsUtils;
 import com.dji.sample.manage.dao.IDeviceMapper;
 import com.dji.sample.manage.model.dto.*;
 import com.dji.sample.manage.model.entity.DeviceEntity;
@@ -53,7 +55,9 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -585,9 +589,6 @@ public class DeviceServiceImpl implements IDeviceService {
         }
         String childSn = dockOpt.get().getChildDeviceSn();
         Optional<OsdDockDrone> osdOpt = deviceRedisService.getDeviceOsd(childSn, OsdDockDrone.class);
-        if (osdOpt.isEmpty()) {
-            throw new RuntimeException("Device is offline.");
-        }
 
         if (propertyEnum == PropertySetFieldEnum.THERMAL_CURRENT_PALETTE_STYLE) {
             JsonNode value = param.get(property);
@@ -596,18 +597,35 @@ public class DeviceServiceImpl implements IDeviceService {
                     || !value.path("thermal_current_palette_style").canConvertToInt()) {
                 throw new IllegalArgumentException("Expected payload_index and integer thermal_current_palette_style.");
             }
-            PayloadIndex index = MissionThermalPaletteService.thermalPayload(osdOpt.get());
-            if (!index.toString().equals(value.path("payload_index").asText())) {
+            String requestedIndex = value.path("payload_index").asText();
+            ThermalPaletteStyleEnum style =
+                    ThermalPaletteStyleEnum.find(value.path("thermal_current_palette_style").intValue());
+
+            // The aircraft may be powered off, so no OSD is cached. Only the payload position is
+            // stored for the aircraft, so the palette is keyed by that position and the full
+            // payload_index is resolved again once the camera reports in.
+            if (osdOpt.isEmpty()) {
+                String position = requestedIndex.substring(requestedIndex.lastIndexOf('-') + 1);
+                RedisOpsUtils.set(RedisConst.THERMAL_PALETTE_PENDING_PREFIX + dockSn,
+                        position + ":" + style.getStyle());
+                return PropertySetReplyResultEnum.SUCCESS.getResult();
+            }
+
+            PayloadIndex index = MissionThermalPaletteService.thermalPayload(osdOpt.get(), requestedIndex);
+            if (!index.toString().equals(requestedIndex)) {
                 throw new IllegalArgumentException("Payload does not match the online infrared camera.");
             }
             ThermalCurrentPaletteStyleSet request =
                     new ThermalCurrentPaletteStyleSet().setPayloadIndex(index)
-                            .setThermalCurrentPaletteStyle(ThermalPaletteStyleEnum.find(
-                                    value.path("thermal_current_palette_style").intValue()));
+                            .setThermalCurrentPaletteStyle(style);
             PropertySetReplyResultEnum ack = abstractPropertyService.propertySet(
                     SDKManager.getDeviceSDK(dockSn), propertyEnum.getProperty(), request);
             if (ack == null) throw new IllegalStateException("Thermal palette: missing property ACK.");
             return ack.getResult();
+        }
+
+        if (osdOpt.isEmpty()) {
+            throw new RuntimeException("Device is offline.");
         }
 
         // Make sure the data is valid.

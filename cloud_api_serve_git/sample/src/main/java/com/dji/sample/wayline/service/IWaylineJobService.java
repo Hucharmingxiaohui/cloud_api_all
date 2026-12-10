@@ -3,6 +3,7 @@ package com.dji.sample.wayline.service;
 import com.dji.sample.wayline.model.dto.WaylineJobDTO;
 import com.dji.sample.wayline.model.enums.WaylineJobStatusEnum;
 import com.dji.sample.wayline.model.param.CreateJobParam;
+import com.dji.sdk.cloudapi.device.OsdDockDrone;
 import com.dji.sdk.common.PaginationData;
 
 import java.util.Collection;
@@ -83,4 +84,17 @@ public interface IWaylineJobService {
      * @param isAnalyzed 分析标记
      */
     void updateJobIsAnalyzed(String jobId, Integer isAnalyzed);
+
+    /**
+     * Applies the thermal palette requested while the aircraft was powered off.
+     * Used right before a wayline task is prepared so the task runs with the expected palette
+     * without powering the aircraft on beforehand.
+     * @return true when nothing is pending or the palette has been applied
+     */
+    boolean applyPendingThermalPalette(String dockSn);
+
+    /**
+     * Applies the pending palette as soon as the target camera shows up in the drone OSD.
+     */
+    void applyPendingThermalPalette(OsdDockDrone osd, String dockSn);
 }

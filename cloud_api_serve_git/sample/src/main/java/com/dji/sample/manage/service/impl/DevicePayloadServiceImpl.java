@@ -127,6 +127,27 @@ public class DevicePayloadServiceImpl implements IDevicePayloadService {
     }
 
     @Override
+    public String findThermalPayloadPosition(String deviceSn, DeviceTypeEnum deviceType, DeviceSubTypeEnum subType) {
+        // Payload records are refreshed from each OSD, so they disappear while the aircraft is off.
+        // The payload of a camera-equipped aircraft can still be resolved from the device dictionary.
+        boolean thermalAircraft = dictionaryService.getOneDictionaryInfoByTypeSubType(
+                        DeviceDomainEnum.DRONE.getDomain(), deviceType.getType(), subType.getSubType())
+                .map(DeviceDictionaryDTO::getDeviceName)
+                .map(name -> name.contains("30T") || name.contains("3T") || name.contains("4T")
+                        || name.contains("H20T") || name.contains("H20N"))
+                .orElse(false);
+        if (!thermalAircraft) {
+            return null;
+        }
+        return this.getDevicePayloadEntitiesByDeviceSn(deviceSn).stream()
+                .map(DevicePayloadDTO::getIndex)
+                .filter(Objects::nonNull)
+                .map(String::valueOf)
+                .findFirst()
+                .orElse("0");
+    }
+
+    @Override
     public void deletePayloadsByDeviceSn(List<String> deviceSns) {
         deviceSns.forEach(deviceSn -> {
             mapper.delete(
@@ -214,9 +235,11 @@ public class DevicePayloadServiceImpl implements IDevicePayloadService {
                     .payloadDesc(entity.getPayloadDesc())
                     .index(entity.getPayloadIndex())
                     .payloadIndex(new PayloadIndex()
-                            .setType(DeviceTypeEnum.find(entity.getPayloadType()))
-                            .setSubType(DeviceSubTypeEnum.find(entity.getSubType()))
-                            .setPosition(PayloadPositionEnum.find(entity.getPayloadIndex())))
+                            .setType(entity.getPayloadType() == null ? DeviceTypeEnum.UNKNOWN
+                                    : DeviceTypeEnum.find(entity.getPayloadType()))
+                            .setSubType(DeviceSubTypeEnum.find(entity.getSubType() == null ? 0 : entity.getSubType()))
+                            .setPosition(PayloadPositionEnum.find(entity.getPayloadIndex() == null ? 0
+                                    : entity.getPayloadIndex())))
                     .controlSource(ControlSourceEnum.find(entity.getControlSource()));
         }
         return builder.build();

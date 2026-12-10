@@ -311,11 +311,6 @@
             <el-button class="btn" @click="onSwitchCameraMode">模式切换</el-button>
         </div>
         <div class="btn-list">
-            <el-button class="btn" :loading="thermalPaletteLoading" @click="onToggleThermalPalette">
-              红外：{{ thermalPaletteStyle === THERMAL_IRONBOW ? '铁红' : '黑白' }}
-            </el-button>
-        </div>
-        <div class="btn-list">
             <el-button class="btn" @click="onStartCameraRecording">开始录像</el-button>
             <el-button class="btn" @click="onStopCameraRecording">停止录像</el-button>
         </div>
@@ -406,6 +401,12 @@
   <el-button class="btn" @click="onShowLookAtPopover">LookAt</el-button>
 </DroneControlPopover>
 
+        </div>
+        <div class="btn-list thermal-palette-row">
+            <span class="thermal-palette-label">红外铁红:</span>
+            <a-switch class="thermal-palette-switch" checked-children="开" un-checked-children="关"
+              :checked="thermalPaletteStyle === THERMAL_IRONBOW" :loading="thermalPaletteLoading"
+              @change="onToggleThermalPalette"/>
         </div>
     </div>
   </div>
@@ -507,7 +508,7 @@ import DroneControlInfoPanel from '/@/components/g-map/DroneControlInfoPanel.vue
 import { noDebugCmdList as baseCmdList, DeviceCmdItem, DeviceCmd } from '/@/types/device-cmd'
 import { useDockControl } from '/@/components/g-map/use-dock-control'
 import droneSetting from './dock-setting.vue'
-import { setThermalPalette } from '/@/api/device-setting'
+import { setThermalPalette, applyThermalPalette, getDevicePayloadIndexes } from '/@/api/device-setting'
 import { ELocalStorageKey } from '/@/types'
 
 const props = defineProps<{
@@ -522,40 +523,88 @@ const THERMAL_IRONBOW = 6
 // 下发目标值仅在设备尚未上报调色盘时兜底显示；OSD 上报后以其为准
 const thermalPalettePending = ref<number | null>(null)
 const thermalPaletteLoading = ref(false)
+// 红外负载类型（与后端 THERMAL_PAYLOAD_TYPES 一致）
+const THERMAL_PAYLOAD_TYPES = [67, 53, 81, 99, 43, 61, 26, 41]
+function isThermalPayloadIndex (payloadIndex?: string) {
+  return !!payloadIndex && THERMAL_PAYLOAD_TYPES.includes(Number(payloadIndex.split('-')[0]))
+}
+// 无人机未开机时没有 OSD，按数据库记录与机型定位红外相机
+const offlineThermalPayloadIndex = ref('')
+const offlineThermalLoaded = ref(false)
+async function loadOfflineThermalPayload (workspaceId: string) {
+  if (offlineThermalLoaded.value) return
+  const result = await getDevicePayloadIndexes(workspaceId, props.sn).catch(() => null)
+  offlineThermalLoaded.value = true
+  offlineThermalPayloadIndex.value = result?.code === 0 && isThermalPayloadIndex(result.data)
+    ? result.data
+    : ''
+}
+const thermalPayloadIndex = computed(() => {
+  const payloads = props.deviceInfo?.device?.payload || []
+  const reported = payloads.find(item => typeof item.thermal_current_palette_style === 'number')
+  if (reported) return reported.payload_index
+  if (offlineThermalPayloadIndex.value) return offlineThermalPayloadIndex.value
+  // 兜底：OSD 相机或拓扑负载中直接辨认红外机型
+  return (props.deviceInfo?.device?.cameras || []).map(item => item.payload_index).find(isThermalPayloadIndex) ||
+    (props.payloads || []).map(item => item.payload_index).find(isThermalPayloadIndex) || ''
+})
 const thermalPaletteStyle = computed(() => {
-  if (!payloadSelectInfo.payloadIndex) return THERMAL_BLACK_WHITE
   const payload = (props.deviceInfo?.device?.payload || [])
-    .find(item => item.payload_index === payloadSelectInfo.payloadIndex)
+    .find(item => item.payload_index === thermalPayloadIndex.value)
   const reported = payload?.thermal_current_palette_style
   if (typeof reported === 'number') return reported
   return thermalPalettePending.value ?? THERMAL_BLACK_WHITE
 })
+// 无人机未上报 OSD 时无法读取实际调色盘，开关显示的是已下发的目标值
+const thermalPaletteOffline = computed(() => !(props.deviceInfo?.device?.payload || [])
+  .some(item => typeof item.thermal_current_palette_style === 'number'))
 
 async function onToggleThermalPalette () {
-  if (!checkPayloadAuth(payloadSelectInfo.controlSource)) return
-  if (!payloadSelectInfo.payloadIndex) {
-    message.error('未选中红外负载')
-    return
-  }
   const workspaceId = localStorage.getItem(ELocalStorageKey.WorkspaceId) || ''
   if (!workspaceId) {
     message.error('未找到当前工作空间')
     return
   }
+  // 无人机未开机时没有 OSD，先按数据库记录的负载定位红外相机
+  if (thermalPaletteOffline.value) {
+    await loadOfflineThermalPayload(workspaceId)
+  }
+  const payloadIndex = thermalPayloadIndex.value
+  if (!payloadIndex) {
+    message.error('未识别到红外负载，请确认设备已绑定红外相机')
+    return
+  }
   const nextStyle = thermalPaletteStyle.value === THERMAL_IRONBOW
     ? THERMAL_BLACK_WHITE
     : THERMAL_IRONBOW
+  // 无人机未开机时无法获取负载控制权，由后端按数据库信息保存期望值，开机或下发任务时自动应用
+  if (!thermalPaletteOffline.value && !checkPayloadAuth(payloadSelectInfo.controlSource)) {
+    const authed = await authPayload(props.sn, payloadIndex)
+    if (!authed) {
+      message.error('获取负载控制权失败，请检查无人机在线状态或控制权占用情况')
+      return
+    }
+    payloadControlSource.value = ControlSource.A
+  }
   thermalPaletteLoading.value = true
   try {
     const result = await setThermalPalette(workspaceId, props.sn, {
       thermal_current_palette_style: {
-        payload_index: payloadSelectInfo.payloadIndex,
+        payload_index: payloadIndex,
         thermal_current_palette_style: nextStyle
       }
     })
     if (result.code !== 0) throw new Error(result.message || '红外调色盘切换失败')
     thermalPalettePending.value = nextStyle
-    message.success(nextStyle === THERMAL_IRONBOW ? '已切换为铁红模式' : '已切换为黑白模式')
+    const target = nextStyle === THERMAL_IRONBOW ? '铁红' : '黑白'
+    if (thermalPaletteOffline.value) {
+      // 设置已保存，立即尝试应用，保证随后的航线任务按该设置下发
+      await applyThermalPalette(workspaceId, props.sn).catch(() => null)
+      message.success(`已设置为${target}模式，下发航线任务时自动应用`)
+    } else {
+      // 指令已下发，以设备 OSD 上报的实际调色盘为准刷新开关
+      message.success(`已切换为${target}模式`)
+    }
   } catch (error: any) {
     message.error(error?.message || '红外调色盘切换失败')
   } finally {
@@ -1865,6 +1914,22 @@ watchEffect(async () => {
     font-size: 12px;
     opacity: .9;
   }
+}
+
+.thermal-palette-row{
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  column-gap: 6px;
+}
+.thermal-palette-label{
+  color: #ffffff;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.thermal-palette-switch{
+  min-width: 34px;
+  width: 34px;
 }
 
 </style>
