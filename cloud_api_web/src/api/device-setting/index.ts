@@ -12,6 +12,13 @@ export interface PutDevicePropsBody {
   obstacle_avoidance?: ObstacleAvoidance;// 飞行器避障开关设置
 }
 
+// 无人机未开机时按数据库记录与机型获取红外相机完整 payload_index
+//  /manage/api/v1/devices/{{workspace_id}}/devices/{{device_sn}}/payloads
+export async function getDevicePayloadIndexes (workspaceId: string, deviceSn: string): Promise<IWorkspaceResponse<string>> {
+  const resp = await request.get(`${MNG_API_PREFIX}/devices/${workspaceId}/devices/${deviceSn}/payloads`)
+  return resp.data
+}
+
 export interface ThermalPaletteBody {
   thermal_current_palette_style: {
     payload_index: string
@@ -27,6 +34,13 @@ export interface ThermalPaletteBody {
 //  /manage/api/v1/devices/{{workspace_id}}/devices/{{device_sn}}/property
 export async function putDeviceProps (deviceSn: string, body: PutDevicePropsBody): Promise<IWorkspaceResponse<{}>> {
   const resp = await request.put(`${MNG_API_PREFIX}/devices/${workspaceId}/devices/${deviceSn}/property`, body)
+  return resp.data
+}
+
+// 航线下发前应用无人机未开机时预置的红外调色盘
+//  /wayline/api/v1/workspaces/{{workspace_id}}/docks/{{dock_sn}}/thermal-palette/apply
+export async function applyThermalPalette (workspaceId: string, dockSn: string): Promise<IWorkspaceResponse<{}>> {
+  const resp = await request.post(`/wayline/api/v1/workspaces/${workspaceId}/docks/${dockSn}/thermal-palette/apply`)
   return resp.data
 }
 

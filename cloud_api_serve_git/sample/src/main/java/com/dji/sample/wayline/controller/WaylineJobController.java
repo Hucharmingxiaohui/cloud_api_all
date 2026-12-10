@@ -59,6 +59,17 @@ public class WaylineJobController {
     }
 
     /**
+     * Apply the thermal palette requested while the aircraft was powered off, right after the
+     * switch is toggled, so a wayline task can run with it without powering the aircraft on.
+     */
+    @PostMapping("/{workspace_id}/docks/{dock_sn}/thermal-palette/apply")
+    public HttpResultResponse applyPendingThermalPalette(@PathVariable("workspace_id") String workspaceId,
+                                                         @PathVariable("dock_sn") String dockSn) {
+        return waylineJobService.applyPendingThermalPalette(dockSn)
+                ? HttpResultResponse.success() : HttpResultResponse.error("设备未就绪，已保存设置，请稍后重试");
+    }
+
+    /**
      * Paginate through all jobs in this workspace.
      * @param page
      * @param pageSize

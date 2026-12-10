@@ -14,7 +14,12 @@ public class MissionThermalPaletteService {
     private MissionThermalPaletteService() {
     }
 
-    public static PayloadIndex thermalPayload(OsdDockDrone osd) {
+    /**
+     * Locate the infrared payload. When the aircraft is powered off the OSD cache is empty,
+     * so the payload_index reported by the device topology is used to narrow the candidates.
+     * @param expectedPayloadIndex payload_index from the topology (may be null)
+     */
+    public static PayloadIndex thermalPayload(OsdDockDrone osd, String expectedPayloadIndex) {
         Map<String, PayloadIndex> candidates = new LinkedHashMap<>();
         if (osd.getCameras() != null) {
             for (OsdCamera camera : osd.getCameras()) {
@@ -32,6 +37,12 @@ public class MissionThermalPaletteService {
                 if (payload != null && payload.getPayloadIndex() != null && payload.getThermalCurrentPaletteStyle() != null) {
                     candidates.put(payload.getPayloadIndex().toString(), payload.getPayloadIndex());
                 }
+            }
+        }
+        if (candidates.size() > 1 && expectedPayloadIndex != null) {
+            PayloadIndex expected = candidates.get(expectedPayloadIndex);
+            if (expected != null) {
+                return expected;
             }
         }
         if (candidates.size() != 1) {

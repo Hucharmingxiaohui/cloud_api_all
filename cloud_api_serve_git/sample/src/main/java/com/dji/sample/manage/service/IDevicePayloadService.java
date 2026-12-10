@@ -3,7 +3,10 @@ package com.dji.sample.manage.service;
 import com.dji.sample.manage.model.dto.DeviceDTO;
 import com.dji.sample.manage.model.dto.DevicePayloadDTO;
 import com.dji.sample.manage.model.dto.DevicePayloadReceiver;
+import com.dji.sdk.cloudapi.device.DeviceSubTypeEnum;
+import com.dji.sdk.cloudapi.device.DeviceTypeEnum;
 import com.dji.sdk.cloudapi.device.PayloadFirmwareVersion;
+import com.dji.sdk.cloudapi.device.PayloadIndex;
 
 import java.util.Collection;
 import java.util.List;
@@ -42,6 +45,18 @@ public interface IDevicePayloadService {
      * @return
      */
     List<DevicePayloadDTO> getDevicePayloadEntitiesByDeviceSn(String deviceSn);
+
+    /**
+     * Payload indexes of the device derived from the database records. The stored column only keeps
+     * the position, so the type and sub type of the device are combined back into a full payload_index.
+     * The result is available even when the device is offline.
+     */
+    /**
+     * Payload position of the infrared camera. Resolved from the database payload records, or from
+     * the aircraft dictionary entry for camera-equipped aircraft when the records are missing.
+     * @return the position, or null when the aircraft has no infrared camera
+     */
+    String findThermalPayloadPosition(String deviceSn, DeviceTypeEnum deviceType, DeviceSubTypeEnum subType);
 
     /**
      * Delete all payload data on these devices based on the collection of device sns.

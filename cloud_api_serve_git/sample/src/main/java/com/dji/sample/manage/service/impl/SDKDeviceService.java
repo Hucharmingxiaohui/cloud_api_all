@@ -13,6 +13,7 @@ import com.dji.sample.manage.model.dto.LiveTypeDTO;
 import com.dji.sample.manage.model.enums.DeviceFirmwareStatusEnum;
 import com.dji.sample.manage.model.param.DeviceQueryParam;
 import com.dji.sample.manage.service.*;
+import com.dji.sample.wayline.service.IWaylineJobService;
 import com.dji.sdk.cloudapi.device.*;
 import com.dji.sdk.cloudapi.device.api.AbstractDeviceService;
 import com.dji.sdk.cloudapi.livestream.UrlTypeEnum;
@@ -276,6 +277,9 @@ public class SDKDeviceService extends AbstractDeviceService {
         }
     }
 
+    @Autowired
+    private IWaylineJobService waylineJobService;
+
     @Override
     public void osdDockDrone(TopicOsdRequest<OsdDockDrone> request, MessageHeaders headers) {
         String from = request.getFrom();
@@ -296,6 +300,7 @@ public class SDKDeviceService extends AbstractDeviceService {
         DeviceDTO device = deviceOpt.get();
         deviceRedisService.setDeviceOnline(device);
         deviceRedisService.setDeviceOsd(from, request.getData());
+        waylineJobService.applyPendingThermalPalette(request.getData(), request.getGateway());
         String dockSN = request.getGateway();
         Integer capacityPercent = request.getData().getBattery() == null ? null : request.getData().getBattery().getCapacityPercent();
         DroneMonitoringEntity droneMonitoringEntity = droneMonitoringEntityMapper.selectOne(

@@ -59,6 +59,9 @@ public final class RedisConst {
 
     public static final String RAW_OSD_PREFIX = "raw_osd" + DELIMITER;
 
+    // Thermal palette requested while the aircraft was powered off, applied on the first drone OSD.
+    public static final String THERMAL_PALETTE_PENDING_PREFIX = "thermal_palette_pending" + DELIMITER;
+
     public static final String RAW_STATE_PREFIX = "raw_state" + DELIMITER;
 
     public static final String MEDIA_FILE_PREFIX = "media_file" + DELIMITER;

@@ -30,10 +30,20 @@ import com.dji.sample.wayline.model.param.CreateJobParam;
 import com.dji.sample.wayline.service.IWaylineFileService;
 import com.dji.sample.wayline.service.IWaylineJobService;
 import com.dji.sample.wayline.service.IWaylineRedisService;
+import com.dji.sdk.cloudapi.device.DeviceTypeEnum;
+import com.dji.sdk.cloudapi.device.DockDronePayload;
 import com.dji.sdk.cloudapi.device.DockModeCodeEnum;
 import com.dji.sdk.cloudapi.device.DroneModeCodeEnum;
 import com.dji.sdk.cloudapi.device.OsdDock;
+import com.dji.sdk.cloudapi.device.OsdCamera;
 import com.dji.sdk.cloudapi.device.OsdDockDrone;
+import com.dji.sdk.cloudapi.device.PayloadIndex;
+import com.dji.sdk.cloudapi.device.ThermalPaletteStyleEnum;
+import com.dji.sdk.cloudapi.property.PropertySetEnum;
+import com.dji.sdk.cloudapi.property.ThermalCurrentPaletteStyleSet;
+import com.dji.sdk.cloudapi.property.api.AbstractPropertyService;
+import com.dji.sdk.common.SDKManager;
+import com.dji.sdk.mqtt.property.PropertySetReplyResultEnum;
 import com.dji.sdk.cloudapi.wayline.*;
 import com.dji.sdk.common.Pagination;
 import com.dji.sdk.common.PaginationData;
@@ -51,6 +61,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.*;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * @author sean
@@ -67,6 +78,12 @@ public class WaylineJobServiceImpl implements IWaylineJobService {
     private static final int DOCK_FALLBACK_PROGRESS_THRESHOLD = 90;
 
     private static final long DOCK_FALLBACK_CONFIRM_MILLIS = 100_000L;
+
+    /** Camera types that can show the ironbow palette. */
+    private static final java.util.List<DeviceTypeEnum> IRONBOW_CAPABLE = java.util.List.of(
+            DeviceTypeEnum.M4TD_CAMERA, DeviceTypeEnum.M3TD_CAMERA, DeviceTypeEnum.M30T_CAMERA,
+            DeviceTypeEnum.M30_OR_M3T_CAMERA, DeviceTypeEnum.H20T, DeviceTypeEnum.H20N,
+            DeviceTypeEnum.XT2, DeviceTypeEnum.XTS);
 
     @Autowired
     private IWaylineJobMapper mapper;
@@ -91,6 +108,10 @@ public class WaylineJobServiceImpl implements IWaylineJobService {
 
     @Autowired
     private IWaylineRedisService waylineRedisService;
+
+    @Autowired
+    private AbstractPropertyService abstractPropertyService;
+
 
     @Autowired
     private IWebSocketMessageService webSocketMessageService;
@@ -206,6 +227,88 @@ public class WaylineJobServiceImpl implements IWaylineJobService {
                 .stream()
                 .map(this::entity2Dto)
                 .collect(Collectors.toList());
+    }
+
+    @Override
+    public boolean applyPendingThermalPalette(String dockSn) {
+        Object pending = RedisOpsUtils.get(RedisConst.THERMAL_PALETTE_PENDING_PREFIX + dockSn);
+        if (!(pending instanceof String)) {
+            return true;
+        }
+        Optional<OsdDockDrone> osdOpt = deviceRedisService.getDeviceOnline(dockSn)
+                .map(DeviceDTO::getChildDeviceSn)
+                .flatMap(droneSn -> deviceRedisService.getDeviceOsd(droneSn, OsdDockDrone.class));
+        if (osdOpt.isEmpty()) {
+            return false;
+        }
+        try {
+            return applyThermalPalette(dockSn, osdOpt.get(), (String) pending);
+        } catch (RuntimeException ex) {
+            log.warn("Pending thermal palette failed; dock={}: {}", dockSn, ex.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Applies the palette requested while the aircraft was powered off as soon as the drone OSD shows
+     * the infrared camera, so the state is ready for the next task.
+     */
+    public void applyPendingThermalPalette(OsdDockDrone osd, String dockSn) {
+        Object pending = RedisOpsUtils.get(RedisConst.THERMAL_PALETTE_PENDING_PREFIX + dockSn);
+        if (!(pending instanceof String) || osd == null) {
+            return;
+        }
+        String position = ((String) pending).split(":")[0];
+        boolean cameraOnline = Stream.concat(
+                        osd.getCameras() == null ? Stream.<PayloadIndex>empty() : osd.getCameras().stream()
+                                .filter(Objects::nonNull).map(OsdCamera::getPayloadIndex),
+                        osd.getPayloads() == null ? Stream.<PayloadIndex>empty() : osd.getPayloads().stream()
+                                .filter(Objects::nonNull).map(DockDronePayload::getPayloadIndex))
+                .filter(Objects::nonNull)
+                .anyMatch(index -> String.valueOf(index.getPosition().getPosition()).equals(position));
+        if (!cameraOnline) {
+            return;
+        }
+        try {
+            applyThermalPalette(dockSn, osd, (String) pending);
+        } catch (RuntimeException ex) {
+            log.warn("Pending thermal palette failed on OSD; dock={}: {}", dockSn, ex.getMessage());
+        }
+    }
+
+    /**
+     * Sends the stored palette once the infrared camera position is reported by the aircraft.
+     * The palette is kept when the camera cannot be located yet, so a later task can still use it.
+     */
+    private boolean applyThermalPalette(String dockSn, OsdDockDrone osd, String pending) {
+        String[] parts = pending.split(":");
+        if (parts.length != 2) {
+            RedisOpsUtils.del(RedisConst.THERMAL_PALETTE_PENDING_PREFIX + dockSn);
+            return true;
+        }
+        Optional<PayloadIndex> thermal = Stream.concat(
+                        osd.getCameras() == null ? Stream.<PayloadIndex>empty() : osd.getCameras().stream()
+                                .filter(Objects::nonNull).map(OsdCamera::getPayloadIndex),
+                        osd.getPayloads() == null ? Stream.<PayloadIndex>empty() : osd.getPayloads().stream()
+                                .filter(Objects::nonNull).map(DockDronePayload::getPayloadIndex))
+                .filter(Objects::nonNull)
+                .filter(index -> IRONBOW_CAPABLE.contains(index.getType()))
+                .filter(index -> String.valueOf(index.getPosition().getPosition()).equals(parts[0]))
+                .findFirst();
+        if (thermal.isEmpty()) {
+            log.info("Thermal palette kept; infrared camera {} not reported yet, dock={}", parts[0], dockSn);
+            return false;
+        }
+        PropertySetReplyResultEnum ack = abstractPropertyService.propertySet(
+                SDKManager.getDeviceSDK(dockSn), PropertySetEnum.THERMAL_CURRENT_PALETTE_STYLE,
+                new ThermalCurrentPaletteStyleSet().setPayloadIndex(thermal.get())
+                        .setThermalCurrentPaletteStyle(ThermalPaletteStyleEnum.find(Integer.parseInt(parts[1]))));
+        if (PropertySetReplyResultEnum.SUCCESS != ack) {
+            log.warn("Pending thermal palette not applied; dock={}, ack={}", dockSn, ack);
+            return false;
+        }
+        RedisOpsUtils.del(RedisConst.THERMAL_PALETTE_PENDING_PREFIX + dockSn);
+        return true;
     }
 
     @Override

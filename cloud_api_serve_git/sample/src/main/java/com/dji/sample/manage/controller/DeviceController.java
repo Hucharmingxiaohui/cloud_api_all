@@ -2,6 +2,7 @@ package com.dji.sample.manage.controller;
 
 import com.dji.sample.manage.model.dto.DeviceDTO;
 import com.dji.sample.manage.model.dto.DeviceFirmwareUpgradeDTO;
+import com.dji.sample.manage.service.IDevicePayloadService;
 import com.dji.sample.manage.service.IDeviceRedisService;
 import com.dji.sample.manage.service.IDeviceService;
 import com.dji.sdk.common.HttpResultResponse;
@@ -32,6 +33,9 @@ public class DeviceController {
 
     @Autowired
     private IDeviceService deviceService;
+
+    @Autowired
+    private IDevicePayloadService payloadService;
 
     @Autowired
     private IDeviceRedisService deviceRedisService;
@@ -72,6 +76,24 @@ public class DeviceController {
                                         @PathVariable("device_sn") String deviceSn) {
         Optional<DeviceDTO> deviceOpt = deviceService.getDeviceBySn(deviceSn);
         return deviceOpt.isEmpty() ? HttpResultResponse.error("device not found.") : HttpResultResponse.success(deviceOpt.get());
+    }
+
+    /**
+     * Full payload_index of the infrared camera, derived from the database records and the aircraft
+     * model, so the palette switch works while the aircraft is powered off.
+     */
+    @GetMapping("/{workspace_id}/devices/{device_sn}/payloads")
+    public HttpResultResponse getThermalPayloadIndex(@PathVariable("workspace_id") String workspaceId,
+                                                @PathVariable("device_sn") String deviceSn) {
+        Optional<DeviceDTO> deviceOpt = deviceService.getDeviceBySn(deviceSn);
+        if (deviceOpt.isEmpty()) {
+            return HttpResultResponse.error("device not found.");
+        }
+        DeviceDTO device = deviceOpt.get();
+        String position = payloadService.findThermalPayloadPosition(deviceSn, device.getType(), device.getSubType());
+        return position == null ? HttpResultResponse.success((Object) null)
+                : HttpResultResponse.success(device.getType().getType() + "-" + device.getSubType().getSubType()
+                        + "-" + position);
     }
 
     /**
