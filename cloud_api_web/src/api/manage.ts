@@ -72,6 +72,20 @@ export const getLiveCapacity = async function (body: {}): Promise<IWorkspaceResp
   return result.data
 }
 
+// Switch dock monitor video between dock FPV and outside (drone camera) stream
+export interface DockCameraSwitchResult {
+  success: boolean;
+  status?: string;
+  message?: string;
+}
+export const switchDockCamera = async function (sn: string, params: { inside?: string, outside?: string }): Promise<IWorkspaceResponse<DockCameraSwitchResult>> {
+  const query = new URLSearchParams({ sn })
+  if (params.inside) query.set('inside', params.inside)
+  if (params.outside) query.set('outside', params.outside)
+  const result = await request.post(`${HTTP_PREFIX1}/dock2Video/liveCameraChange?${query.toString()}`)
+  return result.data
+}
+
 // Start Livestream
 export const startLivestream = async function (body: {}): Promise<IWorkspaceResponse<any>> {
   const url = `${HTTP_PREFIX}/live/streams/start`

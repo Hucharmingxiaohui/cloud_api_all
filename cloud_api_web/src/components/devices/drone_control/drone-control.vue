@@ -1916,11 +1916,13 @@ watchEffect(async () => {
   }
 }
 
-.thermal-palette-row{
+.btn-list.thermal-palette-row{
   display: flex;
+  width: fit-content;
+  grid-template-columns: none;
   justify-content: flex-start;
   align-items: center;
-  column-gap: 6px;
+  column-gap: 4px;
 }
 .thermal-palette-label{
   color: #ffffff;
@@ -1928,8 +1930,8 @@ watchEffect(async () => {
   white-space: nowrap;
 }
 .thermal-palette-switch{
-  min-width: 34px;
-  width: 34px;
+  min-width: 52px;
+  width: 52px;
 }
 
 </style>

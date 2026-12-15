@@ -1,5 +1,14 @@
 <template>
-    <video id="videoElement" autoplay controls :style="{ width: '100%', height: '100%' }"></video>
+    <div class="dock-live-view">
+        <div class="dock-live-switch">
+            <span class="dock-live-switch-label" :title="'当前为机场' + (dockCameraInside ? '内' : '外') + '视频流'">机场监视</span>
+            <a-switch v-model:checked="dockCameraInside" size="small" checked-children="内" un-checked-children="外"
+                :loading="cameraSwitching" :disabled="!props.sn" @change="onDockCameraChange" />
+        </div>
+        <div class="dock-live-video">
+            <video id="videoElement" autoplay controls :style="{ width: '100%', height: '100%' }"></video>
+        </div>
+    </div>
 </template>
 
 <script lang="ts" setup>
@@ -7,7 +16,7 @@ import { message } from 'ant-design-vue'
 import { onMounted, reactive, ref, onUnmounted, defineProps, nextTick } from 'vue'
 import { CURRENT_CONFIG as config } from '/@/api/http/config'
 import { getImageUrl } from '/@/common/url'
-import { changeLivestreamLens, getLiveCapacity, setLivestreamQuality, startLivestream, stopLivestream } from '/@/api/manage'
+import { changeLivestreamLens, getLiveCapacity, setLivestreamQuality, startLivestream, stopLivestream, switchDockCamera } from '/@/api/manage'
 import { getRoot } from '/@/root'
 import jswebrtc from '/@/vendors/jswebrtc.min.js'
 import srs from '/@/vendors/srs.sdk.js'
@@ -47,6 +56,9 @@ const nonSwitchable = 'normal'
 const webrtc: any = null
 const flvURL = ref()
 
+// 机场监视开关：开=机场内视频流，关=机场外视频流
+const dockCameraInside = ref(true)
+const cameraSwitching = ref(false)
 const flvPlayer: any = ref() // flv 参数声明
 const videoRef = ref<HTMLVideoElement | null>(null)
 let retryTimer: number | undefined
@@ -206,6 +218,39 @@ function initFlv () {
   }
 }
 
+/* 机场内/外视频流切换
+*
+*/
+async function onDockCameraChange (checked: boolean | string | number) {
+  const inside = checked === true
+  const target: '0' | '1' = inside ? '0' : '1'
+  const deviceSn = props.sn || device_sn.value
+  if (!deviceSn) {
+    dockCameraInside.value = !inside
+    return
+  }
+  cameraSwitching.value = true
+  try {
+    const res = await switchDockCamera(deviceSn, target)
+    if (res.code === 0 && res.data === 'true') {
+      dockCameraInside.value = inside
+      message.success(inside ? '已切换为机场内视频' : '已切换为机场外视频')
+      // 机场自身切换成功后重新拉流
+      if (flvURL.value) {
+        destory()
+        initFlv()
+      }
+      return
+    }
+    message.warning(res.code === 0 ? (res.message || '当前机场不支持内外视频切换') : (res.message || '机场内外视频切换失败'))
+  } catch (error: any) {
+    message.error(error?.message || '机场内外视频切换失败')
+  } finally {
+    cameraSwitching.value = false
+    dockCameraInside.value = !inside
+  }
+}
+
 /* 刷新视频
 *
 */
@@ -259,4 +304,26 @@ const onSwitch = () => {
 
 <style lang="scss" scoped>
 @import '/@/styles/index.scss';
+.dock-live-view{
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+.dock-live-switch{
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  column-gap: 8px;
+  padding: 4px 8px;
+  flex: none;
+}
+.dock-live-switch-label{
+  color: #ffffff;
+  font-size: 13px;
+}
+.dock-live-video{
+  flex: 1;
+  min-height: 0;
+}
 </style>

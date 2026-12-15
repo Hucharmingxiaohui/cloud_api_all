@@ -1,5 +1,7 @@
 <template>
-    <video id="videoElement1" autoplay controls :style="{ width: '100%', height: '100%' }"></video>
+    <div class="dock-live-view">
+        <video id="videoElement1" autoplay controls :style="{ width: '100%', height: '100%' }"></video>
+    </div>
 </template>
 
 <script lang="ts" setup>
@@ -323,4 +325,10 @@ const onSwitch = () => {
 video::-webkit-media-controls-enclosure{
         display: none;
     }
+.dock-live-view{
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
 </style>
