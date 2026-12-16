@@ -715,20 +715,18 @@ public class SDKDeviceService extends AbstractDeviceService {
     private void recordDockDroneBattery(String dockSn, OsdDock dock) {
         if (dock == null || dock.getDroneChargeState() == null) return;
         Integer capacity = dock.getDroneChargeState().getCapacityPercent();
-        deviceRedisService.setDockDroneBatteryCapacity(dockSn, capacity);
-        if (capacity != null && (capacity < 0 || capacity > 100)) {
-            log.warn("机巢无人机电量上报非法，已使专用缓存失效：dockSn={}, source=drone_charge_state.capacity_percent, capacityPercent={}", dockSn, capacity);
-            if (capacity == null) return;
-            // 机巢内没有无人机时上报 32767（0x7FFF），属于“无数据”而不是异常，清除缓存即可，不告警
-            if (capacity == 32767 || capacity < 0 || capacity > 100) {
-                deviceRedisService.delDockDroneBatteryCapacity(dockSn);
-                if (capacity != 32767) {
-                    log.warn("机巢无人机电量上报非法，已使专用缓存失效：dockSn={}, source=drone_charge_state.capacity_percent, capacityPercent={}", dockSn, capacity);
-                }
-                return;
-            }
-            deviceRedisService.setDockDroneBatteryCapacity(dockSn, capacity);
+        if (capacity == null) return;
+        // 机巢内没有无人机时上报 32767（0x7FFF），属于"无数据"而不是异常，只需清缓存，不打日志
+        if (capacity == 32767) {
+            deviceRedisService.delDockDroneBatteryCapacity(dockSn);
+            return;
         }
+        if (capacity < 0 || capacity > 100) {
+            log.warn("机巢无人机电量上报非法，已使专用缓存失效：dockSn={}, source=drone_charge_state.capacity_percent, capacityPercent={}", dockSn, capacity);
+            deviceRedisService.delDockDroneBatteryCapacity(dockSn);
+            return;
+        }
+        deviceRedisService.setDockDroneBatteryCapacity(dockSn, capacity);
     }
 
 }
