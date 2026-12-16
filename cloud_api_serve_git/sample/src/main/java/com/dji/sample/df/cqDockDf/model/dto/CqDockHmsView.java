@@ -29,11 +29,16 @@ public class CqDockHmsView {
     @JsonProperty("level_label") private String levelLabel;
     @JsonProperty("module_label") private String moduleLabel;
 
-    public static CqDockHmsView from(com.dji.sample.df.cqDockDf.model.entity.CqDockHmsEntity e) {
+    /**
+     * @param zhMessage 错误码在 HMS 表中的中文释义，未收录时为 null。
+     *                  机场上报的 message 经常为空，页面只剩"未知错误(错误码)"，因此优先用释义。
+     */
+    public static CqDockHmsView from(com.dji.sample.df.cqDockDf.model.entity.CqDockHmsEntity e, String zhMessage) {
         CqDockHmsView v = new CqDockHmsView();
         v.id=e.getId(); v.unitCode=e.getUnitCode(); v.topicDockSn=e.getTopicDockSn(); v.messageId=e.getMessageId();
         v.alarmCode=e.getAlarmCode(); v.dockSn=e.getDockSn(); v.droneSn=e.getUavSn(); v.gatewayType=e.getGatewayType();
-        v.imminent=e.getImminent(); v.inTheSky=e.getInTheSky(); v.level=e.getLevel(); v.module=e.getModule(); v.message=e.getMessage();
+        v.imminent=e.getImminent(); v.inTheSky=e.getInTheSky(); v.level=e.getLevel(); v.module=e.getModule();
+        v.message = zhMessage != null ? zhMessage : e.getMessage();
         v.createTime=e.getCreateTime(); v.updateTime=e.getUpdateTime();
         v.levelLabel=levelLabel(e.getLevel()); v.moduleLabel=moduleLabel(e.getModule());
         return v;

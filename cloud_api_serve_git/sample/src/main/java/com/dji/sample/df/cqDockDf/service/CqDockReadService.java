@@ -25,14 +25,16 @@ public class CqDockReadService {
     private final CqDockUavMonitoringMapper monitoringMapper;
     private final CqDockHmsMapper hmsMapper;
     private final CqEuaDeviceBindingService bindingService;
+    private final CqDockHmsCodeService hmsCodeService;
 
     public void saveBinding(String type, String sn, String code) { bindingService.save(type, sn, code); }
 
     public CqDockReadService(CqDockUavMonitoringMapper monitoringMapper, CqDockHmsMapper hmsMapper,
-                             CqEuaDeviceBindingService bindingService) {
+                             CqEuaDeviceBindingService bindingService, CqDockHmsCodeService hmsCodeService) {
         this.monitoringMapper = monitoringMapper;
         this.hmsMapper = hmsMapper;
         this.bindingService = bindingService;
+        this.hmsCodeService = hmsCodeService;
     }
 
     public CqDockReadPage<CqDockMonitoringView> monitoringPage(CqDockReadQuery query) {
@@ -94,7 +96,9 @@ public class CqDockReadService {
         }
         wrapper.orderByDesc("create_time", "id");
         Page<CqDockHmsEntity> page = hmsMapper.selectPage(new Page<>(query.getCurrent(), query.getSize()), wrapper);
-        return new CqDockReadPage<>(page.getRecords().stream().map(CqDockHmsView::from).collect(Collectors.toList()),
+        return new CqDockReadPage<>(page.getRecords().stream()
+                .map(e -> CqDockHmsView.from(e, hmsCodeService.resolve(e.getAlarmCode())))
+                .collect(Collectors.toList()),
                 page.getTotal(), query.getCurrent(), query.getSize());
     }
 

@@ -67,6 +67,9 @@ public class DeviceHmsServiceImpl extends AbstractHmsService implements IDeviceH
                             .collect(Collectors.joining("|")) +
                     ")");
 
+    /** 字典查不到时的占位文案前缀，回填时据此识别需要重算的历史记录。 */
+    private static final String UNKNOWN_PREFIX = "未知错误（";
+
     @Override
     public void hms(TopicEventsRequest<Hms> response, MessageHeaders headers) {
         String sn = response.getFrom();
@@ -142,6 +145,52 @@ public class DeviceHmsServiceImpl extends AbstractHmsService implements IDeviceH
                         .eq(DeviceHmsEntity::getUpdateTime, 0L));
         // Delete unread messages cached in redis.
         deviceRedisService.delHmsKeysBySn(deviceSn);
+    }
+
+    /**
+     * message_zh 是插入时按当时的 hms.json 写死的快照，字典后来补齐也不会回填，
+     * 页面因此长期显示"未知错误（错误码）"。这里按当前字典重算这些历史记录。
+     * 含占位符（%index 等）的释义无法回填：表里没有保存 args，硬填会把占位符原样写到页面。
+     */
+    @Override
+    public Map<String, Object> repairUnknownMessages() {
+        final int batchSize = 500;
+        long repaired = 0, skippedPlaceholder = 0, stillMissing = 0;
+        long lastId = 0;
+        while (true) {
+            List<DeviceHmsEntity> records = mapper.selectList(new LambdaQueryWrapper<DeviceHmsEntity>()
+                    .select(DeviceHmsEntity::getId, DeviceHmsEntity::getHmsKey, DeviceHmsEntity::getMessageZh)
+                    .likeRight(DeviceHmsEntity::getMessageZh, UNKNOWN_PREFIX)
+                    .gt(DeviceHmsEntity::getId, lastId)
+                    .orderByAsc(DeviceHmsEntity::getId)
+                    .last("limit " + batchSize));
+            if (records.isEmpty()) {
+                break;
+            }
+            for (DeviceHmsEntity record : records) {
+                lastId = record.getId();
+                HmsMessage message = HmsJsonUtil.get(record.getHmsKey());
+                String zh = message.getZh();
+                if (!StringUtils.hasText(zh)) {
+                    stillMissing++;
+                    continue;
+                }
+                if (PATTERN_KEY.matcher(zh).find()) {
+                    skippedPlaceholder++;
+                    continue;
+                }
+                mapper.update(DeviceHmsEntity.builder().messageZh(zh).build(),
+                        new LambdaUpdateWrapper<DeviceHmsEntity>().eq(DeviceHmsEntity::getId, record.getId()));
+                repaired++;
+            }
+        }
+        log.info("[hms-repair] 回填完成: repaired={}, skippedPlaceholder={}, stillMissing={}",
+                repaired, skippedPlaceholder, stillMissing);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("repaired", repaired);
+        result.put("skippedPlaceholder", skippedPlaceholder);
+        result.put("stillMissing", stillMissing);
+        return result;
     }
 
     private DeviceHmsDTO entity2Dto(DeviceHmsEntity entity) {

@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -65,5 +66,14 @@ public class DeviceHmsController {
                         .updateTime(0L)
                         .build());
         return HttpResultResponse.success(paginationData.getList());
+    }
+
+    /**
+     * 按当前 hms.json 回填历史记录中仍是"未知错误（错误码）"的 message_zh，可重复调用。
+     * @return 回填统计
+     */
+    @PostMapping("/{workspace_id}/devices/hms/repair-message")
+    public HttpResultResponse<Map<String, Object>> repairHmsMessage(@PathVariable("workspace_id") String workspaceId) {
+        return HttpResultResponse.success(deviceHmsService.repairUnknownMessages());
     }
 }

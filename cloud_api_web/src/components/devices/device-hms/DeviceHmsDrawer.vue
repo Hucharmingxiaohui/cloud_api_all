@@ -229,7 +229,8 @@ function showHms () {
   const dock = props.device
   if (!dock) return
   if (dock.domain === EDeviceTypeName.Dock) {
-    getDeviceHmsBySn(dock.device_sn, dock.children?.[0].device_sn ?? '')
+    // 机巢内没有无人机时 children 为空或缺失，此处仍需查询机巢自身的告警
+    getDeviceHmsBySn(dock.device_sn, dock.children?.[0]?.device_sn ?? '')
   }
   if (dock.domain === EDeviceTypeName.Aircraft) {
     param.domain = EDeviceTypeName.Aircraft

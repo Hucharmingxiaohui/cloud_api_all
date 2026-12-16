@@ -13,7 +13,6 @@ import com.dji.sample.manage.model.dto.LiveTypeDTO;
 import com.dji.sample.manage.model.enums.DeviceFirmwareStatusEnum;
 import com.dji.sample.manage.model.param.DeviceQueryParam;
 import com.dji.sample.manage.service.*;
-import com.dji.sample.wayline.service.IWaylineJobService;
 import com.dji.sdk.cloudapi.device.*;
 import com.dji.sdk.cloudapi.device.api.AbstractDeviceService;
 import com.dji.sdk.cloudapi.livestream.UrlTypeEnum;
@@ -162,7 +161,8 @@ public class SDKDeviceService extends AbstractDeviceService {
         deviceService.subDeviceOffline(deviceSn);
         return new TopicStatusResponse<MqttReply>().setData(MqttReply.success());
     }
-//  从以下两个地方获取
+
+    //  从以下两个地方获取
     @Override
     public void osdDock(TopicOsdRequest<OsdDock> request, MessageHeaders headers) {
         String from = request.getFrom();
@@ -196,25 +196,29 @@ public class SDKDeviceService extends AbstractDeviceService {
         Float windSpeed = request.getData().getWindSpeed();
         RainfallEnum rainfallEnum = request.getData().getRainfall();
         String rainfall = "无雨";
-        if(rainfallEnum!=null){
+        if (rainfallEnum != null) {
             int rain = rainfallEnum.getRain();
-            switch (rain){
+            switch (rain) {
                 case 0:
-                    rainfall = "无雨"; break;
+                    rainfall = "无雨";
+                    break;
                 case 1:
-                    rainfall = "小雨"; break;
+                    rainfall = "小雨";
+                    break;
                 case 2:
-                    rainfall = "中雨"; break;
+                    rainfall = "中雨";
+                    break;
                 case 3:
-                    rainfall = "大雨"; break;
+                    rainfall = "大雨";
+                    break;
             }
         }
 //      状态为23则为打开状态1
         CoverStateEnum coverStateEnum = request.getData().getCoverState();
         int coverState = 0;
-        if(coverStateEnum!=null && (coverStateEnum.getState() ==2 || coverStateEnum.getState() ==3)){
+        if (coverStateEnum != null && (coverStateEnum.getState() == 2 || coverStateEnum.getState() == 3)) {
             coverState = 1;
-        }else if(coverStateEnum!=null){
+        } else if (coverStateEnum != null) {
             coverState = coverStateEnum.getState();
         }
         Integer capacityPercent = 0;
@@ -230,45 +234,45 @@ public class SDKDeviceService extends AbstractDeviceService {
                         .last("limit 1")
         );
         if (droneMonitoringEntity != null) {
-            if(workingVoltage != null){
+            if (workingVoltage != null) {
                 droneMonitoringEntity.setNestVoltage(String.valueOf(workingVoltage));
             }
-            if(temperature != null){
+            if (temperature != null) {
                 droneMonitoringEntity.setNestTemperature(String.valueOf(temperature));
             }
-            if(humidity != null){
+            if (humidity != null) {
                 droneMonitoringEntity.setNestHumidity(String.valueOf(humidity));
             }
-            if(environmentTemperature != null){
+            if (environmentTemperature != null) {
                 droneMonitoringEntity.setAmbientTemperature(String.valueOf(environmentTemperature));
             }
-            if(windSpeed != null){
+            if (windSpeed != null) {
                 droneMonitoringEntity.setWindSpeed(String.valueOf(windSpeed));
             }
-            if(capacityPercent!=0){
+            if (capacityPercent != 0) {
                 droneMonitoringEntity.setBatteryLevel(String.valueOf(capacityPercent));
             }
             droneMonitoringEntity.setNestDoorStatus(String.valueOf(coverState));
             droneMonitoringEntity.setRainfall(rainfall);
             droneMonitoringEntityMapper.updateById(droneMonitoringEntity);
-        }else {
-            DroneMonitoringEntity droneMonitoringEntity1=new DroneMonitoringEntity();
-            if(workingVoltage != null){
+        } else {
+            DroneMonitoringEntity droneMonitoringEntity1 = new DroneMonitoringEntity();
+            if (workingVoltage != null) {
                 droneMonitoringEntity1.setNestVoltage(String.valueOf(workingVoltage));
             }
-            if(temperature != null){
+            if (temperature != null) {
                 droneMonitoringEntity1.setNestTemperature(String.valueOf(temperature));
             }
-            if(humidity != null){
+            if (humidity != null) {
                 droneMonitoringEntity1.setNestHumidity(String.valueOf(humidity));
             }
-            if(environmentTemperature != null){
+            if (environmentTemperature != null) {
                 droneMonitoringEntity1.setAmbientTemperature(String.valueOf(environmentTemperature));
             }
-            if(windSpeed != null){
+            if (windSpeed != null) {
                 droneMonitoringEntity1.setWindSpeed(String.valueOf(windSpeed));
             }
-            if(capacityPercent!=0){
+            if (capacityPercent != 0) {
                 droneMonitoringEntity1.setBatteryLevel(String.valueOf(capacityPercent));
             }
             droneMonitoringEntity1.setNestDoorStatus(String.valueOf(coverState));
@@ -276,9 +280,6 @@ public class SDKDeviceService extends AbstractDeviceService {
             droneMonitoringEntityMapper.insert(droneMonitoringEntity1);
         }
     }
-
-    @Autowired
-    private IWaylineJobService waylineJobService;
 
     @Override
     public void osdDockDrone(TopicOsdRequest<OsdDockDrone> request, MessageHeaders headers) {
@@ -300,7 +301,6 @@ public class SDKDeviceService extends AbstractDeviceService {
         DeviceDTO device = deviceOpt.get();
         deviceRedisService.setDeviceOnline(device);
         deviceRedisService.setDeviceOsd(from, request.getData());
-        waylineJobService.applyPendingThermalPalette(request.getData(), request.getGateway());
         String dockSN = request.getGateway();
         Integer capacityPercent = request.getData().getBattery() == null ? null : request.getData().getBattery().getCapacityPercent();
         DroneMonitoringEntity droneMonitoringEntity = droneMonitoringEntityMapper.selectOne(
@@ -311,8 +311,8 @@ public class SDKDeviceService extends AbstractDeviceService {
         if (droneMonitoringEntity != null) {
             droneMonitoringEntity.setBatteryLevel(String.valueOf(capacityPercent));
             droneMonitoringEntityMapper.updateById(droneMonitoringEntity);
-        }else {
-            DroneMonitoringEntity droneMonitoringEntity1=new DroneMonitoringEntity();
+        } else {
+            DroneMonitoringEntity droneMonitoringEntity1 = new DroneMonitoringEntity();
             droneMonitoringEntity1.setBatteryLevel(String.valueOf(capacityPercent));
             droneMonitoringEntityMapper.insert(droneMonitoringEntity1);
         }
@@ -615,6 +615,7 @@ public class SDKDeviceService extends AbstractDeviceService {
 
     /**
      * Convert the received gateway device object into a database entity object.
+     *
      * @param gateway
      * @return
      */
@@ -635,6 +636,7 @@ public class SDKDeviceService extends AbstractDeviceService {
 
     /**
      * Convert the received drone device object into a database entity object.
+     *
      * @param device
      * @return
      */
@@ -668,7 +670,7 @@ public class SDKDeviceService extends AbstractDeviceService {
 
             // Query the model information of this gateway device.
             dictionaryService.getOneDictionaryInfoByTypeSubType(
-                    device.getDomain().getDomain(), device.getType().getType(), device.getSubType().getSubType())
+                            device.getDomain().getDomain(), device.getType().getType(), device.getSubType().getSubType())
                     .ifPresent(entity -> {
                         device.setDeviceName(entity.getDeviceName());
                         device.setNickname(entity.getDeviceName());
@@ -704,7 +706,7 @@ public class SDKDeviceService extends AbstractDeviceService {
             deviceRedisService.setDeviceOsd(dockSn, dock);
             return;
         }
-        if (Objects.nonNull(dock.getDrcState()) ) {
+        if (Objects.nonNull(dock.getDrcState())) {
             oldDock.setDrcState(dock.getDrcState());
             deviceRedisService.setDeviceOsd(dockSn, oldDock);
         }
@@ -716,6 +718,17 @@ public class SDKDeviceService extends AbstractDeviceService {
         deviceRedisService.setDockDroneBatteryCapacity(dockSn, capacity);
         if (capacity != null && (capacity < 0 || capacity > 100)) {
             log.warn("机巢无人机电量上报非法，已使专用缓存失效：dockSn={}, source=drone_charge_state.capacity_percent, capacityPercent={}", dockSn, capacity);
+            if (capacity == null) return;
+            // 机巢内没有无人机时上报 32767（0x7FFF），属于“无数据”而不是异常，清除缓存即可，不告警
+            if (capacity == 32767 || capacity < 0 || capacity > 100) {
+                deviceRedisService.delDockDroneBatteryCapacity(dockSn);
+                if (capacity != 32767) {
+                    log.warn("机巢无人机电量上报非法，已使专用缓存失效：dockSn={}, source=drone_charge_state.capacity_percent, capacityPercent={}", dockSn, capacity);
+                }
+                return;
+            }
+            deviceRedisService.setDockDroneBatteryCapacity(dockSn, capacity);
         }
     }
+
 }
