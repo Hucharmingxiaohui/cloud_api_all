@@ -1,7 +1,7 @@
 <template>
     <div class="dock-live-view">
         <div class="dock-live-switch">
-            <span class="dock-live-switch-label" :title="'当前为机场' + (dockCameraInside ? '内' : '外') + '视频流'">机场监视</span>
+            <span class="dock-live-switch-label" :title="'当前为机场' + (dockCameraInside ? '舱内' : '舱外') + '镜头'">机场镜头</span>
             <a-switch v-model:checked="dockCameraInside" size="small" checked-children="内" un-checked-children="外"
                 :loading="cameraSwitching" :disabled="!props.sn" @change="onDockCameraChange" />
         </div>
@@ -56,7 +56,7 @@ const nonSwitchable = 'normal'
 const webrtc: any = null
 const flvURL = ref()
 
-// 机场监视开关：开=机场内视频流，关=机场外视频流
+// 机场镜头开关：开=舱内，关=舱外
 const dockCameraInside = ref(true)
 const cameraSwitching = ref(false)
 const flvPlayer: any = ref() // flv 参数声明

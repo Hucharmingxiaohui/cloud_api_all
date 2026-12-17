@@ -11,7 +11,7 @@
                 <div class="title">
                     <div class="text-box"> 机场监控</div>
                     <div class="camera-switch">
-                        <span class="camera-switch-label">机场监视</span>
+                        <span class="camera-switch-label">机场镜头</span>
                         <a-switch v-model:checked="dockCameraInside" size="small" checked-children="内" un-checked-children="外"
                             :loading="cameraSwitching" :disabled="!dockVideoSn" @change="onDockCameraChange" />
                     </div>
@@ -178,10 +178,9 @@ const osdVisible = computed(() => {
   return store?.state.osdVisible
 })
 const dockVideoSn = computed(() => osdVisible.value.gateway_sn || deviceInfo.gateway?.sn || deviceInfo.dock?.sn || osdVisible.value.sn)
-// 机场监视开关：开=机场内视频流，关=机场外视频流
-const dockCameraInside = ref(true)
+// 机场镜头开关：开=舱内，关=舱外；默认关，对应机场默认的舱外画面
+const dockCameraInside = ref(false)
 const cameraSwitching = ref(false)
-// 机场舱内、舱外都是机场自身相机，不依赖无人机是否开机
 async function onDockCameraChange (checked: boolean | string | number) {
   const inside = checked === true
   const dockSn = dockVideoSn.value
