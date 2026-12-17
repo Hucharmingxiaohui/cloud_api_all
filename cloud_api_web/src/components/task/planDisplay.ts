@@ -33,6 +33,17 @@ export function getPlanWaylineName (plan: any, refs: PlanDisplayRefs) {
   return refs.waylineNames[String(plan?.file_id)] || plan?.file_id || '-'
 }
 
+/**
+ * 多航线计划：按执行顺序返回全部航线名称。
+ * 非多航线计划回退到单条 file_id 的名称。
+ */
+export function getPlanWaylineNames (plan: any, refs: PlanDisplayRefs): string[] {
+  const ids: string[] = Array.isArray(plan?.file_ids) && plan.file_ids.length > 0
+    ? plan.file_ids.map((id: any) => String(id))
+    : (plan?.file_id ? [String(plan.file_id)] : [])
+  return ids.map(id => refs.waylineNames[id] || id)
+}
+
 export function getPlanDeviceName (plan: any, refs: PlanDisplayRefs) {
   return refs.deviceNames[String(plan?.dock_sn)] || plan?.dock_sn || '-'
 }

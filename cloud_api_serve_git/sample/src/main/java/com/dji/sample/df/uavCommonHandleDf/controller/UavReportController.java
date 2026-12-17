@@ -34,6 +34,8 @@ import com.dji.sample.df.windDf.config.FjFileConfig;
 import com.dji.sample.df.uavCommonHandleDf.model.entity.AnalysisRequest;
 import com.dji.sample.df.uavCommonHandleDf.model.entity.AnalysisResponse;
 import com.dji.sample.df.uavCommonHandleDf.model.entity.DefectEntity;
+import com.dji.sample.df.uavCommonHandleDf.model.entity.uavReportEntity;
+import com.dji.sample.df.uavCommonHandleDf.dao.uavReportMapper;
 import com.dji.sample.df.windDf.model.entity.FanWaylinePoints;
 import com.dji.sample.df.uavCommonHandleDf.service.uavReportService;
 
@@ -136,6 +138,12 @@ public class UavReportController {
     SolarPanelAreaMapper solarPanelAreaMapper;
     @Autowired
     DefectEntityMapper defectEntityMapper;
+
+    @Autowired
+    private uavReportMapper uavReportMapper;
+
+    @Autowired
+    private com.dji.sample.df.electricInspectionDf.service.PlanWaylineSequenceService planWaylineSequenceService;
 
     /**
      * 保存巡检图片并分析
@@ -376,6 +384,59 @@ public class UavReportController {
             return generateCollectionReport(job, claim.getUsername());
         }
         return createHisTaskReport(jsonObject);
+    }
+
+    /**
+     * 多航线计划“本次执行”的汇总报告。
+     * 与普通计划任务的“下载报告”一致，使用同一套 Excel 采集模板；
+     * 区别只是把本次多条航线的图片汇总进同一份报告。
+     * 同一批次（runId）只生成一次，已存在则直接复用。
+     * @param jsonObject 需包含 runId
+     */
+    @PostMapping("/createPlanRunReport")
+    public Result createPlanRunReport(@RequestBody JSONObject jsonObject) {
+        String runId = jsonObject.getString("runId");
+        if (runId == null || runId.isEmpty()) {
+            return Result.warn("缺少执行批次标识");
+        }
+        Path output = collectionXlsReportService.runReportPath(runId);
+        if (Files.isRegularFile(output)) {
+            return Result.success("报告已生成");
+        }
+        List<WaylineJobEntity> jobs = planWaylineSequenceService.runJobs(runId);
+        if (jobs.isEmpty()) {
+            return Result.warn("本次执行没有可汇总的作业");
+        }
+        try {
+            String operator = jobs.get(0).getUsername();
+            Path path = collectionXlsReportService.generateForJobs(jobs, operator, output);
+            java.util.Map<String, String> metadata = new java.util.HashMap<>();
+            metadata.put("filename", path.getFileName().toString());
+            metadata.put("contentType", "application/vnd.ms-excel");
+            return Result.success(metadata);
+        } catch (IllegalArgumentException e) {
+            return Result.warn(e.getMessage());
+        }
+    }
+
+    /**
+     * 下载某次执行批次的汇总报告（Excel）。
+     */
+    @GetMapping("/downloadPlanRunReport")
+    public ResponseEntity<Resource> downloadPlanRunReport(@RequestParam String runId) throws Exception {
+        Path path = collectionXlsReportService.runReportPath(runId).normalize();
+        File file = path.toFile();
+        if (!file.isFile()) {
+            return ResponseEntity.notFound().build();
+        }
+        Resource resource = new UrlResource(file.toURI());
+        String encodedFileName = new String(file.getName().getBytes("UTF-8"), "ISO-8859-1");
+        HttpHeaders headers = new HttpHeaders();
+        headers.add(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + encodedFileName + "\"");
+        return ResponseEntity.ok().headers(headers)
+                .contentLength(file.length())
+                .contentType(org.springframework.http.MediaType.parseMediaType("application/vnd.ms-excel"))
+                .body(resource);
     }
 
     private boolean isOrdinary(WaylineJobEntity job) {

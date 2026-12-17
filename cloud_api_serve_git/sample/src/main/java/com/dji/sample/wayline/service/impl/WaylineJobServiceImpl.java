@@ -14,6 +14,7 @@ import com.dji.sample.component.websocket.service.IWebSocketMessageService;
 import com.dji.sample.manage.model.enums.UserTypeEnum;
 import com.dji.sample.df.electricInspectionDf.dao.PubWaylineJobPlanDfMapper;
 import com.dji.sample.df.electricInspectionDf.model.PubWaylineJobPlanDfEntity;
+import com.dji.sample.df.electricInspectionDf.model.PlanWaylineStepEntity;
 import com.dji.sample.df.windDf.dao.FanWaylinePointsMapper;
 import com.dji.sample.df.windDf.model.entity.FanWaylinePoints;
 import com.dji.sample.manage.model.dto.DeviceDTO;
@@ -124,6 +125,9 @@ public class WaylineJobServiceImpl implements IWaylineJobService {
 
     @Autowired
     FanWaylinePointsMapper fanWaylinePointsMapper;
+
+    @Autowired
+    private com.dji.sample.df.electricInspectionDf.dao.PlanWaylineStepMapper planWaylineStepMapper;
 
     private Optional<WaylineJobDTO> insertWaylineJob(WaylineJobEntity jobEntity) {
         int id = mapper.insert(jobEntity);
@@ -406,8 +410,50 @@ public class WaylineJobServiceImpl implements IWaylineJobService {
                 .map(this::entity2Dto)
                 .collect(Collectors.toList());
 
+        fillPlanStepInfo(records);
+
         return new PaginationData<WaylineJobDTO>(records,
                 new Pagination(pageData.getCurrent(), pageData.getSize(), pageData.getTotal()));
+    }
+
+    /**
+     * 多航线计划的任务列表需要展示"第几条航线/共几条"。
+     * 单航线计划不写 step 表，对应记录保持 null，前端按原有方式展示。
+     */
+    private void fillPlanStepInfo(List<WaylineJobDTO> records) {
+        List<String> jobIds = records.stream()
+                .map(WaylineJobDTO::getJobId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toList());
+        if (jobIds.isEmpty()) {
+            return;
+        }
+        List<PlanWaylineStepEntity> steps = planWaylineStepMapper.selectList(
+                new LambdaQueryWrapper<PlanWaylineStepEntity>()
+                        .in(PlanWaylineStepEntity::getJobId, jobIds));
+        if (steps.isEmpty()) {
+            return;
+        }
+        Map<String, Integer> totalByPlan = new HashMap<>();
+        for (PlanWaylineStepEntity step : planWaylineStepMapper.selectList(
+                new LambdaQueryWrapper<PlanWaylineStepEntity>()
+                        .in(PlanWaylineStepEntity::getPlanId,
+                                steps.stream().map(PlanWaylineStepEntity::getPlanId)
+                                        .distinct().collect(Collectors.toList())))) {
+            totalByPlan.merge(step.getPlanId(), 1, Integer::sum);
+        }
+        Map<String, PlanWaylineStepEntity> stepByJob = new HashMap<>();
+        for (PlanWaylineStepEntity step : steps) {
+            stepByJob.put(step.getJobId(), step);
+        }
+        for (WaylineJobDTO dto : records) {
+            PlanWaylineStepEntity step = stepByJob.get(dto.getJobId());
+            if (step != null) {
+                dto.setPlanStepSeq(step.getSeq());
+                dto.setPlanStepTotal(totalByPlan.get(step.getPlanId()));
+                dto.setPlanRunId(step.getRunId());
+            }
+        }
     }
 
     private Long parseQueryTime(String value) {

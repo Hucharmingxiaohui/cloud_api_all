@@ -64,7 +64,32 @@
           </el-table-column>
           <el-table-column label="航线名称" show-overflow-tooltip="true">
             <template #default="scope">
-              <div class="ellipsis">{{ getPlanWaylineName(scope.row, displayRefs) }}</div>
+              <div class="ellipsis">
+                <template v-if="getPlanWaylineNames(scope.row, displayRefs).length > 1">
+                  <el-popover
+                    placement="right"
+                    trigger="click"
+                    :width="320"
+                    popper-class="plan-wayline-popover"
+                  >
+                    <template #reference>
+                      <a style="color: rgba(65, 176, 255, 1);">{{ getPlanWaylineNames(scope.row, displayRefs)[0] }} 等 {{ getPlanWaylineNames(scope.row, displayRefs).length }} 条</a>
+                    </template>
+                    <div class="plan-wayline-list">
+                      <div class="plan-wayline-list-title">共 {{ getPlanWaylineNames(scope.row, displayRefs).length }} 条航线，按执行顺序</div>
+                      <div
+                        v-for="(name, index) in getPlanWaylineNames(scope.row, displayRefs)"
+                        :key="index"
+                        class="plan-wayline-item"
+                      >
+                        <span class="plan-wayline-index">{{ index + 1 }}</span>
+                        <span class="plan-wayline-name">{{ name }}</span>
+                      </div>
+                    </div>
+                  </el-popover>
+                </template>
+                <template v-else>{{ getPlanWaylineName(scope.row, displayRefs) }}</template>
+              </div>
             </template>
           </el-table-column>
           <el-table-column label="设备名称" show-overflow-tooltip="true">
@@ -138,7 +163,7 @@ import { Search, Refresh, Plus, Delete } from '@element-plus/icons-vue'
 import { ElMessageBox, ElDialog, ElInput, ElRadioButton, ElRadioGroup, ElTable, ElTableColumn, ElMessage } from 'element-plus'
 import { executePlanWithFrogJumpMode } from './useFrogJumpExecute'
 import { openCloudWaylineEdit } from '/@/components/cloudRenderer/useCloudWaylineEdit'
-import { loadPlanDisplayRefs, getPlanWaylineName, getPlanDeviceName, filterPlanRows, paginatePlanRows, buildDeviceOptions, type PlanDisplayRefs } from './planDisplay'
+import { loadPlanDisplayRefs, getPlanWaylineName, getPlanWaylineNames, getPlanDeviceName, filterPlanRows, paginatePlanRows, buildDeviceOptions, type PlanDisplayRefs } from './planDisplay'
 
 const router = useRouter()
 

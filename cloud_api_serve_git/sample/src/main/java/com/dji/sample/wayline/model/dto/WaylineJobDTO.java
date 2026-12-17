@@ -77,4 +77,16 @@ public class WaylineJobDTO {
     private WaylineTaskConditionDTO conditions;
 
     private String parentId;
+
+    /** 多航线计划内的执行序号，从 1 开始；单航线任务为 null */
+    @JsonProperty("plan_step_seq")
+    private Integer planStepSeq;
+
+    /** 多航线计划内的航线总数；单航线任务为 null */
+    @JsonProperty("plan_step_total")
+    private Integer planStepTotal;
+
+    /** 本次执行批次ID，用于查看“本次执行”的完整报告；单航线任务为 null */
+    @JsonProperty("plan_run_id")
+    private String planRunId;
 }

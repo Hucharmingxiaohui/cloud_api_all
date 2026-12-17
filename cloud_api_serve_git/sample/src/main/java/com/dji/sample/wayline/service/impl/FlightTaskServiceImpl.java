@@ -124,6 +124,8 @@ public class FlightTaskServiceImpl extends AbstractWaylineService implements IFl
 
     @Autowired
     private HttpUtils httpUtils;
+    @Autowired
+    private com.dji.sample.df.electricInspectionDf.service.PlanWaylineSequenceService planWaylineSequenceService;
     @Value("${ue.switch}")
     private String ueSwitch;
     @Value("${ue.stateUrl}")
@@ -270,6 +272,12 @@ public class FlightTaskServiceImpl extends AbstractWaylineService implements IFl
 
     @Override
     public HttpResultResponse publishFlightTask(CreateJobParam param, CustomClaim customClaim,PubWaylineJobPlanDfEntity pubWaylineJobPlanDfEntity) throws SQLException {
+        // 同一机场在多航线计划执行区间内（含回巢充电等待）不允许下发其它计划
+        String planId = pubWaylineJobPlanDfEntity == null ? param.getPlanId() : pubWaylineJobPlanDfEntity.getPlanId();
+        String occupiedPlan = planWaylineSequenceService.occupiedByMultiWaylinePlan(param.getDockSn(), planId);
+        if (occupiedPlan != null) {
+            return HttpResultResponse.error("多航线任务执行中，不可进行下发（占用计划：" + occupiedPlan + "）");
+        }
         fillImmediateTime(param);
         //设置空任务id进行上级查询20241204
         String job_id = "";

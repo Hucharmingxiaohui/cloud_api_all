@@ -199,7 +199,13 @@
           </el-table-column>
           <el-table-column label="航线名称" show-overflow-tooltip="true">
             <template #default="scope">
-              <div class="ellipsis">{{ scope.row.file_name }}</div>
+              <div class="ellipsis">
+                <span
+                  v-if="scope.row.plan_step_seq"
+                  style="color: rgba(65, 176, 255, 1); margin-right: 6px;"
+                >[{{ scope.row.plan_step_seq }}/{{ scope.row.plan_step_total }}]</span>
+                {{ scope.row.file_name }}
+              </div>
             </template>
           </el-table-column>
           <el-table-column label="机场名称" show-overflow-tooltip="true">
@@ -227,9 +233,9 @@
                   ></span>
                   {{ formatMediaTaskStatus(scope.row).text }}
                   {{ formatMediaTaskStatus(scope.row).number }}
-                  <!-- <br/> -->
+                  <!-- 普通航线的分析状态已不在此展示；其它任务类型保持原样 -->
                   <span
-                    v-if="showAnalysisStatus(scope.row.job_id)"
+                    v-if="showsAnalysisStatus(scope.row) && showAnalysisStatus(scope.row.job_id)"
                     class="analysis-status"
                     :style="{ color: getAnalysisStatusColor(scope.row.job_id), marginLeft: '8px' }"
                   >
@@ -296,6 +302,15 @@
                 class="preview"
                 @click="toTaskResult(scope.row)"
                 >任务结果</el-button
+              >
+              <el-button
+                v-if="scope.row.plan_run_id"
+                size="small"
+                link
+                type="primary"
+                class="preview"
+                @click="openPlanRunReport(scope.row.plan_run_id)"
+                >本次完整报告</el-button
               >
               <el-popconfirm
                 v-if="scope.row.status === TaskStatus.Carrying"
@@ -387,6 +402,7 @@ import CustomTree from '/@/components/substationTree.vue'
 import { getRoot } from '/@/root'
 import { Search, Refresh, Plus, Delete, Download, ArrowDown } from '@element-plus/icons-vue'
 import { CURRENT_CONFIG } from '/@/api/http/config'
+import { createPlanRunReportApi, downloadPlanRunReportApi } from '/@/api/media'
 const router = useRouter()
 const transfers = ref<InstanceType<typeof ConstructionTransfers>>()
 const showTransfers = ref(false)
@@ -609,6 +625,36 @@ function toTaskResult (val) {
 }
 
 /**
+ * 多航线计划：查看本次执行批次的完整报告（只生成一次，已生成直接下载）
+ */
+async function openPlanRunReport (runId: string) {
+  if (!runId) return
+  try {
+    const response = await createPlanRunReportApi(runId)
+    if (response.code !== 0) {
+      ElMessage.warning((response as any).message || '报告生成失败')
+      return
+    }
+    const data = await downloadPlanRunReportApi(runId)
+    if (!data) {
+      ElMessage.warning('报告文件不存在')
+      return
+    }
+    const url = window.URL.createObjectURL(new Blob([data]))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `多航线本次执行报告_${runId}.xls`
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    window.URL.revokeObjectURL(url)
+  } catch (error) {
+    console.error('获取本次完整报告失败:', error)
+    ElMessage.error('获取报告失败，请稍后重试')
+  }
+}
+
+/**
  * 获取任务列表
  */
 function getPlans () {
@@ -772,7 +818,7 @@ function startAnalysisTimer () {
  * 检查单个任务的分析状态
  */
 async function checkSingleTaskAnalysisStatus (task) {
-  if (isConstructionTask(task)) { analyzingTasks.value.delete(task.job_id); return }
+  if (isConstructionTask(task) || !showsAnalysisStatus(task)) { analyzingTasks.value.delete(task.job_id); return }
   try {
     const res = await isAnalyzedApi(task.job_id)
 
@@ -804,7 +850,7 @@ function initAnalysisStatusCheck () {
   // 初始检查所有已上传媒体文件的任务
   plansData.data.forEach(row => {
     const statusInfo = formatMediaTaskStatus(row)
-    if (!isConstructionTask(row) && statusInfo.text === '已上传' && !analyzedTasks.value.has(row.job_id)) {
+    if (!isConstructionTask(row) && showsAnalysisStatus(row) && statusInfo.text === '已上传' && !analyzedTasks.value.has(row.job_id)) {
       analyzedTasks.value.add(row.job_id)
       checkAnaysisStaus(row)
     }
@@ -827,7 +873,7 @@ watch(
       const statusInfo = formatMediaTaskStatus(row)
 
       // 当状态为"已上传"且未分析过时，执行分析
-      if (!isConstructionTask(row) && statusInfo.text === '已上传' && !analyzedTasks.value.has(row.job_id)) {
+      if (!isConstructionTask(row) && showsAnalysisStatus(row) && statusInfo.text === '已上传' && !analyzedTasks.value.has(row.job_id)) {
         analyzedTasks.value.add(row.job_id)
 
         // 使用nextTick确保DOM更新完成后再执行
@@ -911,6 +957,15 @@ function getAnalysisStatusColor (jobId) {
 function showAnalysisStatus (jobId) {
   const statusInfo = taskAnalysisStatus.value.get(jobId)
   return statusInfo
+}
+
+/**
+ * 该任务是否参与分析状态展示与检查。
+ * 普通航线（plan_type=3）不展示分析，也不自动触发分析；
+ * 点位航线、风机、兴趣点、光伏等其它类型保持原有行为。
+ */
+function showsAnalysisStatus (row: any) {
+  return Number(row?.plan_type) !== 3
 }
 
 // -------------------------------------------------------------------------------------------------------------------

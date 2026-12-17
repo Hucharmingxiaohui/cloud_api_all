@@ -122,6 +122,20 @@ export async function deleteFlyTaskReportApi (job_id: string): Promise<IWorkspac
   return result.data
 }
 
+// 多航线计划：生成本次执行批次的完整报告
+export async function createPlanRunReportApi (runId: string): Promise<IWorkspaceResponse<{}>> {
+  const url = `${HTTP_PREFIX_TWO}/createPlanRunReport`
+  const result = await request.post(url, { runId })
+  return result.data
+}
+
+// 多航线计划：下载本次执行批次的完整报告
+export const downloadPlanRunReportApi = async function (runId: string): Promise<any> {
+  const url = `${HTTP_PREFIX_TWO}/downloadPlanRunReport?runId=${encodeURIComponent(runId)}`
+  const result = await request.get(url, { responseType: 'blob' })
+  return result.data
+}
+
 // 下载结果数据集
 export const downloadImageZipApi = async function (jobId: string): Promise<any> {
   const url = `${HTTP_PREFIX_TWO}/download-folder?jobId=${jobId}`
