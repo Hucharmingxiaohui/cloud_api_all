@@ -12,7 +12,9 @@ import com.dji.sample.component.oss.service.impl.OssServiceContext;
 import com.dji.sample.component.redis.RedisConst;
 import com.dji.sample.component.redis.RedisOpsUtils;
 import com.dji.sample.df.electricInspectionDf.dao.PubWaylineJobPlanDfMapper;
+import com.dji.sample.df.electricInspectionDf.model.PlanWaylineStepEntity;
 import com.dji.sample.df.electricInspectionDf.model.PubWaylineJobPlanDfEntity;
+import com.dji.sample.df.electricInspectionDf.service.PlanWaylineSequenceService;
 import com.dji.sample.df.electricInspectionDf.service.PubWaylineJobPlanDfService;
 import com.dji.sample.df.waylineDf.dao.IWaylineFileMapperDf;
 import com.dji.sample.df.waylineDf.model.entity.WaylineFileEntity;
@@ -70,6 +72,8 @@ public class PubWaylineJobPlanDfServiceImpl implements PubWaylineJobPlanDfServic
     private FjFileConfig fileConfig;
     @Autowired
     private DefectEntityMapper defectEntityMapper;
+    @Autowired
+    private PlanWaylineSequenceService planWaylineSequenceService;
 
 
     //创建计划
@@ -109,6 +113,12 @@ public class PubWaylineJobPlanDfServiceImpl implements PubWaylineJobPlanDfServic
                 return map;
             }else{//plan_id不重复
                 pubWaylineJobPlanDfMapper.insert(pubWaylineJobPlanDfEntity);
+                // 多航线计划：按选择顺序记录每条航线，执行时逐段推进
+                List<String> fileIds = pubWaylineJobPlanDfEntity.getFileIds();
+                if (fileIds != null && fileIds.size() > 1) {
+                    planWaylineSequenceService.saveSteps(pubWaylineJobPlanDfEntity.getPlanId(), fileIds);
+                    log.info("多航线计划已创建: planId={}, 航线数={}", pubWaylineJobPlanDfEntity.getPlanId(), fileIds.size());
+                }
                 map.put("result",true);
                 map.put("plan",pubWaylineJobPlanDfEntity);
                 return map;
@@ -172,6 +182,7 @@ public class PubWaylineJobPlanDfServiceImpl implements PubWaylineJobPlanDfServic
                         .eq(PubWaylineJobPlanDfEntity::getSubCode, sub_code)
                         .orderByDesc(PubWaylineJobPlanDfEntity::getId));
         List<PubWaylineJobPlanDfEntity> records = pageData.getRecords();
+        planWaylineSequenceService.fillFileIds(records);
         return new PaginationData<PubWaylineJobPlanDfEntity>(records, new Pagination(pageData.getCurrent(), pageData.getSize(), pageData.getTotal()));
     }
 
@@ -214,6 +225,7 @@ public class PubWaylineJobPlanDfServiceImpl implements PubWaylineJobPlanDfServic
                 queryWrapper);
 
         List<PubWaylineJobPlanDfEntity> records = pageData.getRecords();
+        planWaylineSequenceService.fillFileIds(records);
         return new PaginationData<PubWaylineJobPlanDfEntity>(records,
                 new Pagination(pageData.getCurrent(), pageData.getSize(), pageData.getTotal()));
     }
@@ -349,11 +361,40 @@ public class PubWaylineJobPlanDfServiceImpl implements PubWaylineJobPlanDfServic
         param.setFrogJumpDroneSn(pubWaylineJobPlanDfEntity.getFrogJumpDroneSn());
         System.out.println(param);
 
+        // 多航线计划只下发下一条待执行的航线，其余等待上一段结束、机场电量达标后由调度器推进
+        PlanWaylineStepEntity step = null;
+        if (taskType == TaskTypeEnum.IMMEDIATE
+                && planWaylineSequenceService.isMultiWayline(pubWaylineJobPlanDfEntity.getPlanId())) {
+            // 计划已全部跑完时，本次点击视为整体重跑：重置步骤后从第一条开始
+            if (planWaylineSequenceService.isPlanFinished(pubWaylineJobPlanDfEntity.getPlanId())) {
+                planWaylineSequenceService.resetToWaiting(pubWaylineJobPlanDfEntity.getPlanId());
+                log.info("多航线计划重新执行，已重置步骤: planId={}", pubWaylineJobPlanDfEntity.getPlanId());
+            }
+            // 没有正在推进的执行时，本次点击开启一个新的执行批次，供报告按批次聚合
+            if (!planWaylineSequenceService.hasActiveRun(pubWaylineJobPlanDfEntity.getPlanId())) {
+                String runId = planWaylineSequenceService.startRun(pubWaylineJobPlanDfEntity.getPlanId());
+                log.info("多航线计划开启新执行批次: planId={}, runId={}", pubWaylineJobPlanDfEntity.getPlanId(), runId);
+            }
+            step = planWaylineSequenceService.nextPending(pubWaylineJobPlanDfEntity.getPlanId());
+            if (step == null) {
+                return HttpResultResponse.error("该计划的航线已全部执行完毕");
+            }
+            param.setFileId(step.getFileId());
+        }
+
         //更新状态
         if (pubWaylineJobPlanDfEntity.getCenterOrdinaryTaskId() == null) {
             pubWaylineJobPlanDfMapper.updateById(pubWaylineJobPlanDfEntity);
         }
         HttpResultResponse httpResultResponse = flightTaskService.publishFlightTask(param, customClaim, pubWaylineJobPlanDfEntity);
+        // 下发成功后把本次作业挂到对应航线步骤上，后续据此判断该推进哪一段
+        if (step != null) {
+            if (httpResultResponse.getCode() == HttpResultResponse.CODE_SUCCESS) {
+                planWaylineSequenceService.bindJob(step, httpResultResponse.getMessage());
+            } else {
+                planWaylineSequenceService.finishStep(step, false, "航线下发失败：" + httpResultResponse.getMessage());
+            }
+        }
         return httpResultResponse;
     }
 

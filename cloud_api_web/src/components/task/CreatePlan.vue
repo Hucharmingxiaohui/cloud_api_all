@@ -90,9 +90,20 @@
                 class="block_2"
                 @click="selectPlan"
               >
-                选择航线
+                添加航线
               </div>
+              <span style="margin-left: 10px; color: #9aa4b2; font-size: 12px;">可添加多条，按添加顺序依次执行</span>
             </el-form-item>
+            <div v-if="selectedWaylines.length > 1" style="margin-bottom: 10px;">
+              <div
+                v-for="(item, index) in selectedWaylines"
+                :key="item.id"
+                style="display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; background: #081B39; margin-bottom: 4px;"
+              >
+                <span>{{ index + 1 }}. {{ item.name }}</span>
+                <a style="color: #ff7875;" @click="removeWayline(index)">移除</a>
+              </div>
+            </div>
             <div
               class="wayline-panel"
               style="padding-top: 5px; background-color: #081B39; margin-bottom: 15px;"
@@ -258,7 +269,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, onUnmounted, reactive, ref, toRaw, UnwrapRef, nextTick } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, toRaw, UnwrapRef, nextTick, watch } from 'vue'
 import { CloseOutlined, RocketOutlined, CameraFilled, UserOutlined, PlusCircleOutlined, MinusCircleOutlined } from '@ant-design/icons-vue'
 import { ELocalStorageKey, ERouterName } from '/@/types'
 import { useMyStore } from '/@/store'
@@ -282,6 +293,9 @@ const selectType = ref('')
 
 const workspaceId = localStorage.getItem(ELocalStorageKey.WorkspaceId)!
 
+// 多航线计划：按添加顺序依次执行，单条时行为与原来一致
+const selectedWaylines = ref<WaylineFile[]>([])
+
 const wayline = computed<WaylineFile>(() => {
   return store.state.waylineInfo
 })
@@ -297,7 +311,9 @@ const routeName = ref('')
 const planBody = reactive({
   plan_source: '系统创建',
   name: '',
-  file_id: computed(() => store?.state?.waylineInfo.id),
+  // 计划主航线取已选列表的第一条，多条时顺序保存在 file_ids
+  file_id: computed(() => selectedWaylines.value[0]?.id ?? ''),
+  file_ids: computed(() => selectedWaylines.value.map(item => item.id)),
   dock_sn: computed(() => store?.state?.dockInfo.device_sn),
   workspace_id: localStorage.getItem(ELocalStorageKey.WorkspaceId)!,
   task_type: TaskType.Immediate,
@@ -400,6 +416,8 @@ const rules = {
 }
 
 onMounted(() => {
+  // 进入新建计划时清空上次残留的航线选择
+  selectedWaylines.value = []
   if (type.value === '1') {
     getSubInfo()
   } else if (type.value === '2') {
@@ -530,6 +548,22 @@ function closePanel () {
 function selectPlan () {
   drawerVisible.value = true
   selectType.value = '1'
+}
+
+// 抽屉选中航线后追加到列表；同一条航线不重复添加
+watch(() => store.state.waylineInfo, (info) => {
+  if (!info || !(info as WaylineFile).id) {
+    return
+  }
+  const current = info as WaylineFile
+  if (selectedWaylines.value.some(item => item.id === current.id)) {
+    return
+  }
+  selectedWaylines.value.push(current)
+}, { deep: true })
+
+function removeWayline (index: number) {
+  selectedWaylines.value.splice(index, 1)
 }
 
 function selectDevice () {

@@ -206,6 +206,11 @@ public class PubWaylineJobPlanDfEntity  implements Serializable {
 
     @Transient
     @TableField(exist = false)
+    @JsonAlias({"file_ids", "fileIds"})
+    private List<String> fileIds;//多航线计划选中的航线列表，按顺序执行（不持久化，写入 df_plan_wayline_step）
+
+    @Transient
+    @TableField(exist = false)
     @JsonProperty("frog_jump_mode")
     private Boolean frogJumpMode;//是否蛙跳模式，不持久化
 

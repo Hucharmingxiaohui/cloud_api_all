@@ -48,6 +48,12 @@ public class CollectionXlsReportService {
         return Paths.get(fileConfig.getFileReportPath()).resolve("collection_" + jobId + ".xls");
     }
 
+    /** 多航线计划一次执行的汇总报告文件，按批次标识命名。 */
+    public Path runReportPath(String runId) {
+        if (runId == null || !runId.matches("[a-zA-Z0-9_-]+")) throw new IllegalArgumentException("执行批次标识无效");
+        return Paths.get(fileConfig.getFileReportPath()).resolve("collection_run_" + runId + ".xls");
+    }
+
     public static String pointLabel(String name) {
         return OrdinaryPhotoMatcher.pointName(name);
     }
@@ -222,6 +228,149 @@ public class CollectionXlsReportService {
             return output;
         } catch (IOException e) { throw new IllegalArgumentException("普通报告生成失败：" + e.getMessage(), e); }
         finally { if (temp != null) try { Files.deleteIfExists(temp); } catch (IOException ignored) { } }
+    }
+
+    /**
+     * 多航线计划的“本次执行”汇总报告：沿用普通计划同一套 Excel 模板，
+     * 把本次各条航线的图片按执行顺序写进同一份明细，而不是每条航线各生成一份。
+     * 每条航线仍按各自的 file_id 匹配点位、读取各自作业目录下的原图。
+     * @param jobs 本次执行的全部作业，按执行顺序
+     */
+    public synchronized Path generateForJobs(List<WaylineJobEntity> jobs, String operator, Path output) {
+        if (jobs == null || jobs.isEmpty()) throw new IllegalArgumentException("本次执行没有可汇总的任务");
+        Path template = Paths.get(templatePath);
+        if (!Files.isRegularFile(template) || !Files.isReadable(template))
+            throw new IllegalArgumentException("普通报告 XLS 模板不存在或不可读，请放置模板并配置 ordinary-report.template-path：" + template);
+        int rowIndex = 7;
+        int totalPhotos = 0, matchedPhotos = 0, thermalMeasured = 0;
+        List<String> issues = new ArrayList<>();
+        List<String> thermalIssues = new ArrayList<>();
+        Set<String> stations = new LinkedHashSet<>();
+        Path temp = null;
+        try (InputStream input = Files.newInputStream(template); HSSFWorkbook book = new HSSFWorkbook(input)) {
+            Path base = Paths.get(fileConfig.getRecfilePath() + fileConfig.getRecfileNativePath()).toRealPath();
+            HSSFSheet sheet = book.getSheetAt(0);
+            PatrolXlsRenderer renderer = new PatrolXlsRenderer(book);
+            WaylineJobEntity first = jobs.get(0);
+            put(sheet, 0, 4, text(first.getName() + (jobs.size() > 1 ? "（共" + jobs.size() + "条航线）" : "")));
+            put(sheet, 0, 11, environment(first.getDockSn()));
+            put(sheet, 1, 4, text(operator) + "（生成操作人）");
+            put(sheet, 1, 11, time(System.currentTimeMillis()) + "（生成时间）");
+            put(sheet, 2, 4, time(first.getExecuteTime()));
+            put(sheet, 2, 11, time(jobs.stream().filter(j -> j.getCompletedTime() != null)
+                    .map(WaylineJobEntity::getCompletedTime).max(Long::compareTo).orElse(null)));
+
+            for (WaylineJobEntity job : jobs) {
+                if (job.getFileId() == null || job.getFileId().isBlank()) {
+                    issues.add("任务=" + bounded(job.getJobId()) + "；原因=未绑定航线 file_id，已跳过");
+                    continue;
+                }
+                List<MediaFileEntity> photos = mediaMapper.selectList(new LambdaQueryWrapper<MediaFileEntity>()
+                        .eq(MediaFileEntity::getJobId, job.getJobId()).eq(MediaFileEntity::getWorkspaceId, job.getWorkspaceId())
+                        .orderByAsc(MediaFileEntity::getId));
+                if (photos.isEmpty()) {
+                    issues.add("任务=" + bounded(job.getJobId()) + "；航线=" + bounded(job.getFileId()) + "；原因=该航线暂无采集图片，已跳过");
+                    continue;
+                }
+                totalPhotos += photos.size();
+                List<UniPoint> points = pointMapper.selectList(new LambdaQueryWrapper<UniPoint>()
+                        .eq(UniPoint::getWaylineId, job.getFileId()));
+                OrdinaryPhotoMatcher.ReportMatchResult reportMatch =
+                        OrdinaryPhotoMatcher.matchForReport(job.getFileId(), points, photos);
+                Map<MediaFileEntity, UniPoint> mapping = new LinkedHashMap<>(reportMatch.getMatchedMap());
+                for (String issue : reportMatch.getIssues()) issues.add("航线=" + bounded(job.getFileId()) + "；" + issue);
+                Path directory = base.resolve(job.getJobId()).toRealPath();
+                if (!directory.startsWith(base)) throw new IllegalArgumentException("原图目录无效：" + job.getJobId());
+
+                for (MediaFileEntity photo : photos) {
+                    UniPoint point = mapping.get(photo);
+                    if (point == null) continue;
+                    stations.add(text(point.getSubName()));
+                    String name = photo.getFileName();
+                    if (name == null || !name.contains(".")) {
+                        issues.add("任务=" + bounded(job.getJobId()) + "；文件名无扩展名，已跳过");
+                        continue;
+                    }
+                    Path imagePath = directory.resolve("1_" + name.substring(0, name.lastIndexOf('.')) + ".jpg").toRealPath();
+                    if (!imagePath.startsWith(directory) || !Files.isRegularFile(imagePath)) {
+                        issues.add("任务=" + bounded(job.getJobId()) + "；文件名=" + bounded(name) + "；原因=原图缺失，已跳过");
+                        continue;
+                    }
+                    byte[] bytes = Files.readAllBytes(imagePath);
+                    BufferedImage image = ImageIO.read(new ByteArrayInputStream(bytes));
+                    if (image == null) {
+                        issues.add("任务=" + bounded(job.getJobId()) + "；文件名=" + bounded(name) + "；原因=原图不是可读图片，已跳过");
+                        continue;
+                    }
+                    String result = "正常";
+                    if (Integer.valueOf(1).equals(point.getPicType())) {
+                        try {
+                            TemResultEntity temperature = measureOriginal(photo);
+                            if (temperature == null) throw new IllegalArgumentException("测温服务未返回结果");
+                            if (temperature.getError() != null && !temperature.getError().isBlank())
+                                throw new IllegalArgumentException(temperature.getError());
+                            if (!finite(temperature.getMax_tem()) || !finite(temperature.getMin_tem()) || !finite(temperature.getAverage_tem()))
+                                throw new IllegalArgumentException("温度结果缺失或非有限值");
+                            double difference = temperature.getMax_tem() - temperature.getMin_tem();
+                            if (!Double.isFinite(difference) || difference < 0) throw new IllegalArgumentException("温度值异常");
+                            result = String.format(Locale.ROOT, "最高温：%.1f℃；最低温：%.1f℃；平均温度：%.1f℃；温差：%.1f℃",
+                                    temperature.getMax_tem(), temperature.getMin_tem(), temperature.getAverage_tem(), difference);
+                            thermalMeasured++;
+                        } catch (RuntimeException e) {
+                            String reason = measurementFailure(e);
+                            result = "测温失败：" + reason;
+                            thermalIssues.add("文件=" + bounded(name) + "；" + result);
+                        }
+                    }
+                    String[] values = {String.valueOf(matchedPhotos + 1), text(point.getAreaName()), text(point.getBayName()),
+                            text(point.getDeviceName()), text(point.getComponentName()), text(point.getPointName()), text(point.getLevel()),
+                            "无人机采集：" + name, Integer.valueOf(0).equals(point.getPicType()) ? "可见光"
+                                    : Integer.valueOf(1).equals(point.getPicType()) ? "红外" : "未提供",
+                            time(photo.getCreateTime()), result, ""};
+                    renderer.row(rowIndex++, values, bytes, image, Workbook.PICTURE_TYPE_JPEG);
+                    matchedPhotos++;
+                    if (rowIndex > 65530) throw new IllegalArgumentException("图片数量超出 XLS 行数上限");
+                }
+            }
+            if (matchedPhotos == 0) throw new IllegalArgumentException("本次执行没有可纳入报告的图片");
+            if (stations.isEmpty()) stations.add("未提供");
+            put(sheet, 5, 0, "巡检单位名称：" + String.join("、", stations));
+            int thermalCount = thermalMeasured + thermalIssues.size();
+            String summary = "本次执行共" + jobs.size() + "条航线，总照片" + totalPhotos + "张，纳入" + matchedPhotos + "张";
+            if (thermalCount > 0) summary += "，红外测温成功" + thermalMeasured + "条，失败" + thermalIssues.size() + "条";
+            put(sheet, 3, 4, summary + "。");
+            put(sheet, 4, 4, (!issues.isEmpty() ? "部分图片未纳入，详见异常说明；" : "")
+                    + (!thermalIssues.isEmpty() ? "部分红外测温失败，详见红外测温异常说明。" : ""));
+            int extraRows = (issues.isEmpty() ? 0 : 1 + issues.size()) + (thermalIssues.isEmpty() ? 0 : 1 + thermalIssues.size());
+            if (!issues.isEmpty() || !thermalIssues.isEmpty()) {
+                HSSFCellStyle issueStyle = book.createCellStyle();
+                issueStyle.cloneStyleFrom(renderer.detailStyle(0));
+                issueStyle.setWrapText(true);
+                issueStyle.setVerticalAlignment(VerticalAlignment.TOP);
+                issueStyle.setFillForegroundColor(IndexedColors.LIGHT_YELLOW.getIndex());
+                issueStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+                int next = rowIndex;
+                if (!issues.isEmpty()) {
+                    appendIssue(sheet, next++, "匹配异常说明", issueStyle);
+                    for (String issue : issues) appendIssue(sheet, next++, issue, issueStyle);
+                }
+                if (!thermalIssues.isEmpty()) {
+                    appendIssue(sheet, next++, "红外测温异常说明", issueStyle);
+                    for (String issue : thermalIssues) appendIssue(sheet, next++, issue, issueStyle);
+                }
+            }
+            if (6L + matchedPhotos + extraRows > 65536) throw new IllegalArgumentException("报告超出 XLS 行数上限");
+            renderer.finish(6 + matchedPhotos + extraRows);
+            Files.createDirectories(output.getParent());
+            temp = Files.createTempFile(output.getParent(), "collection-run-", ".tmp");
+            try (OutputStream stream = Files.newOutputStream(temp)) { book.write(stream); }
+            Files.move(temp, output, StandardCopyOption.REPLACE_EXISTING);
+            return output;
+        } catch (IOException e) {
+            throw new IllegalArgumentException("多航线汇总报告生成失败：" + e.getMessage(), e);
+        } finally {
+            if (temp != null) try { Files.deleteIfExists(temp); } catch (IOException ignored) { }
+        }
     }
 
     private static boolean finite(Double value) { return value != null && Double.isFinite(value); }

@@ -250,6 +250,7 @@ export interface InspectionTask {
   plan_source: string; // 任务来源，如 "系统创建"
   name: string; // 任务名称，如 "红外绝缘子巡检"
   file_id: string; // 文件 ID
+  file_ids?: string[]; // 多航线计划：按执行顺序排列的航线列表
   dock_sn: string; // 对接序列号
   workspace_id: string; // 工作空间 ID
   task_type: number; // 任务类型，可能是枚举或数字表示
@@ -381,6 +382,9 @@ export interface Task {
   media_count: number // 媒体数量
   uploading: boolean // 是否正在上传媒体
   uploaded_count: number // 已上传媒体数量
+  plan_step_seq?: number // 多航线计划内的执行序号，从 1 开始
+  plan_step_total?: number // 多航线计划内的航线总数
+  plan_run_id?: string // 本次执行批次ID，用于查看完整报告
 }
 
 // 获取飞行任务

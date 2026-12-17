@@ -1,0 +1,149 @@
+package com.dji.sample.df.electricInspectionDf.service;
+
+import com.dji.sample.common.model.CustomClaim;
+import com.dji.sample.df.electricInspectionDf.model.PlanWaylineStepEntity;
+import com.dji.sample.df.electricInspectionDf.model.PubWaylineJobPlanDfEntity;
+import com.dji.sample.wayline.model.entity.WaylineJobEntity;
+import com.dji.sdk.common.HttpResultResponse;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+import java.util.List;
+
+/**
+ * 子航线结束后推进多航线计划。
+ * 成功完成时检查机场电量是否达标，未达标则原地等待充电；
+ * 失败或中断时跳过当前航线，直接执行下一条。
+ */
+@Slf4j
+@Service
+public class PlanWaylineAdvanceService {
+
+    /** 充电等待的轮询间隔：机场电量上报有延迟，无需过于频繁。 */
+    private static final long ADVANCE_POLL_MILLIS = 30_000L;
+
+    @Autowired
+    private PlanWaylineSequenceService sequenceService;
+
+    /** expressPlan 在本类中只用于下发下一条航线；用 @Lazy 断开与计划的循环引用。 */
+    @Lazy
+    @Autowired
+    private PubWaylineJobPlanDfService planService;
+
+    @Lazy
+    @Autowired
+    private com.dji.sample.df.uavCommonHandleDf.service.impl.CollectionXlsReportService selectionXlsReportService;
+
+    /**
+     * 作业结束时调用。非多航线计划直接返回。
+     * @param jobId 刚结束的作业
+     * @param success 本条航线是否正常完成
+     * @param reason 失败原因，成功时传 null
+     */
+    public void onJobFinished(String jobId, boolean success, String reason) {
+        PlanWaylineStepEntity step = sequenceService.stepOfJob(jobId);
+        if (step == null) {
+            return;
+        }
+        String planId = step.getPlanId();
+        sequenceService.finishStep(step, success, reason);
+        log.info("多航线计划推进: planId={}, seq={}, success={}, reason={}",
+                planId, step.getSeq(), success, reason);
+        if (sequenceService.isPlanFinished(planId)) {
+            log.info("多航线计划全部航线已结束: planId={}", planId);
+            generatePlanReport(planId, step.getRunId());
+            return;
+        }
+        // 本步结束后立即检查一次，电量已达标则无需等待下一轮轮询
+        PubWaylineJobPlanDfEntity plan = sequenceService.plan(planId);
+        if (plan != null) {
+            tryAdvance(plan);
+        }
+    }
+
+    /**
+     * 充电等待轮询：机场充电到阈值后自动下发下一条航线。
+     */
+    @Scheduled(fixedDelay = ADVANCE_POLL_MILLIS)
+    public void pollAdvance() {
+        List<PubWaylineJobPlanDfEntity> plans = sequenceService.plansWaitingAdvance();
+        for (PubWaylineJobPlanDfEntity plan : plans) {
+            try {
+                tryAdvance(plan);
+            } catch (Exception e) {
+                log.error("多航线计划推进异常: planId={}", plan.getPlanId(), e);
+            }
+        }
+    }
+
+    /**
+     * 由定时任务轮询：机场已充电到阈值时下发下一条航线。
+     * 只有存在待执行航线、且当前没有正在执行的航线时才推进。
+     */
+    public void tryAdvance(PubWaylineJobPlanDfEntity plan) {
+        String planId = plan.getPlanId();
+        // 计划必须已经开始执行过（至少有一条航线跑过或正在跑），否则不能替用户点执行
+        boolean started = sequenceService.steps(planId).stream()
+                .anyMatch(s -> PlanWaylineStepEntity.IN_PROGRESS.equals(s.getStatus())
+                        || PlanWaylineStepEntity.SUCCESS.equals(s.getStatus())
+                        || PlanWaylineStepEntity.FAILED.equals(s.getStatus()));
+        if (!started) {
+            return;
+        }
+        PlanWaylineStepEntity next = sequenceService.nextPending(planId);
+        if (next == null) {
+            return;
+        }
+        boolean running = sequenceService.steps(planId).stream()
+                .anyMatch(s -> PlanWaylineStepEntity.IN_PROGRESS.equals(s.getStatus()));
+        if (running) {
+            return;
+        }
+        int threshold = sequenceService.batteryThreshold(plan);
+        if (!sequenceService.batteryReady(plan.getDockSn(), threshold)) {
+            log.info("多航线计划等待机场充电: planId={}, dockSn={}, 阈值={}%", planId, plan.getDockSn(), threshold);
+            return;
+        }
+        log.info("机场电量已达标，下发下一条航线: planId={}, seq={}, fileId={}", planId, next.getSeq(), next.getFileId());
+        // 复用立即执行链路：建 job、下发、启动监控的行为与手动执行完全一致
+        CustomClaim claim = new CustomClaim();
+        claim.setWorkspaceId(plan.getWorkspaceId());
+        claim.setUsername(plan.getUsername());
+        try {
+            HttpResultResponse response = planService.expressPlan(claim, plan, plan.getName());
+            if (response.getCode() != HttpResultResponse.CODE_SUCCESS) {
+                log.error("多航线计划下发下一条航线失败: planId={}, seq={}, message={}",
+                        planId, next.getSeq(), response.getMessage());
+            }
+        } catch (Exception e) {
+            log.error("多航线计划下发下一条航线异常: planId={}, seq={}", planId, next.getSeq(), e);
+        }
+    }
+
+    /**
+     * 计划内全部航线结束后，生成本次执行的 Excel 汇总报告，
+     * 与普通计划任务“下载报告”使用同一套模板，区别只是把多条航线的图片汇总进一份。
+     * 已存在时直接复用，不重复生成。
+     */
+    private void generatePlanReport(String planId, String runId) {
+        if (runId == null || runId.isEmpty()) {
+            return;
+        }
+        List<WaylineJobEntity> jobs = sequenceService.runJobs(runId);
+        if (jobs.isEmpty()) {
+            log.warn("多航线计划没有可汇总的作业，跳过报告生成: planId={}, runId={}", planId, runId);
+            return;
+        }
+        try {
+            selectionXlsReportService.generateForJobs(jobs, jobs.get(0).getUsername(),
+                    selectionXlsReportService.runReportPath(runId));
+            log.info("多航线本次执行汇总报告已生成: planId={}, runId={}, 作业数={}", planId, runId, jobs.size());
+        } catch (Exception e) {
+            // 生成失败不影响计划结束状态，用户可在任务列表手动重新生成
+            log.error("多航线汇总报告生成失败: planId={}, runId={}", planId, runId, e);
+        }
+    }
+}

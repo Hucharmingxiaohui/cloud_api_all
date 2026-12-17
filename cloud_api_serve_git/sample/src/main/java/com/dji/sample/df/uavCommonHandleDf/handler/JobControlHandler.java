@@ -244,6 +244,8 @@ public class JobControlHandler {
                     // status==7 为任务中断（可断点续飞），续飞下发成功后会重新启动监控
                     log.info("任务失败/取消/中断/终止，停止监控: taskCode={}", taskCode);
                     clearMonitoringState(taskCode);
+                    // 多航线计划：本条航线失败不阻塞后续，直接推进下一条
+                    planWaylineAdvanceService.onJobFinished(jobId, false, "作业结束状态=" + status + "，跳过该航线");
                 }
             }
 
@@ -415,6 +417,9 @@ public class JobControlHandler {
     @org.springframework.beans.factory.annotation.Autowired
     private com.dji.sample.df.constructionDf.ConstructionTaskService constructionTasks;
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.dji.sample.df.electricInspectionDf.service.PlanWaylineAdvanceService planWaylineAdvanceService;
+
     private void handleUploadCompleted(Integer planType, String jobId, String taskCode, String taskName, WaylineJobEntity waylineJobEntity, String isCenterTask) throws Exception {
         JSONObject jsonObject = new JSONObject();
         jsonObject.put("jobId", jobId);
@@ -425,6 +430,7 @@ public class JobControlHandler {
             constructionTasks.archive(waylineJobEntity);
             clearMonitoringState(taskCode);
             log.info("工地照片已归档，等待手动分析: jobId={}", jobId);
+            planWaylineAdvanceService.onJobFinished(jobId, true, null);
             return;
         }
         if(planType==1){
@@ -459,6 +465,8 @@ public class JobControlHandler {
             log.info("处理光伏任务结果----");
             startAsyncAnalysisAndStopMonitoring(jobId, taskCode, taskName);
         }
+        // 多航线计划：本条航线正常完成，登记录该步成功，电量达标后由调度器推进下一条
+        planWaylineAdvanceService.onJobFinished(jobId, true, null);
     }
 
     /**

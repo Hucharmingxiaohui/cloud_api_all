@@ -18,6 +18,8 @@ public interface uavReportService {
     void genNormalPatrolTaskWordNew(String reportId, String jobId);
 //  生成报告数据库记录
     String createNewReport(String jobId);
+//  生成计划级报告：一个计划的多条航线汇总成一份，以 plan_id 关联
+    String createPlanReport(String planId, String planName, List<String> jobIds);
 //  处理风机分析结果并生成缺陷数据
     void processAndAddDefects(AnalysisResponse response,String jobId);
 //  生成风机图片名称

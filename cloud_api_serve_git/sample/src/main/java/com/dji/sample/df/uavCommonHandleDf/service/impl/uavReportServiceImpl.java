@@ -182,6 +182,40 @@ public class uavReportServiceImpl implements uavReportService {
         return taskName + "_" + jobId + ".docx";
     }
 
+    /**
+     * 生成计划级报告：一个计划的多条航线汇总成一份，报告记录以 plan_id 关联。
+     * 图片与缺陷按计划内全部作业汇总，报告文件名使用 planId 区分。
+     * @return 报告ID；没有可用的作业时返回 null
+     */
+    public String createPlanReport(String reportKey, String planName, List<String> jobIds) {
+        if (jobIds == null || jobIds.isEmpty()) {
+            return null;
+        }
+        uavReportEntity reportEntity = new uavReportEntity();
+        reportEntity.setId(UUID.randomUUID().toString());
+        reportEntity.setName(planName);
+        // 计划级报告按一次执行批次关联（run_id），计划多次执行时每次各一份
+        reportEntity.setTaskPatrolledId(reportKey);
+        reportEntity.setReportStartTime(new Date());
+        uavReportMapper.insert(reportEntity);
+        genNormalPatrolTaskWordNew(reportEntity.getId(), jobIds.get(0), jobIds);
+        // 生成时按首条作业名落盘，这里转存为该批次专用的文件名，避免与单航线报告互相覆盖
+        try {
+            String sourcePath = fileConfig.getFileReportPath() + "/" + buildReportFileName(planName, jobIds.get(0));
+            String targetPath = fileConfig.getFileReportPath() + "/" + buildReportFileName(planName, reportKey);
+            java.io.File source = new java.io.File(sourcePath);
+            if (source.exists()) {
+                java.nio.file.Files.copy(source.toPath(), new java.io.File(targetPath).toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            reportEntity.setWordFile(targetPath);
+            uavReportMapper.updateById(reportEntity);
+        } catch (Exception e) {
+            log.error("计划级报告转存失败: reportKey={}", reportKey, e);
+        }
+        return reportEntity.getId();
+    }
+
     private String resolveLegacyReportFileName(String taskName) {
         return taskName + ".docx";
     }
@@ -1355,6 +1389,14 @@ public class uavReportServiceImpl implements uavReportService {
 
     @Override
     public void genNormalPatrolTaskWordNew(String reportId, String jobId) {
+        genNormalPatrolTaskWordNew(reportId, jobId, java.util.Collections.singletonList(jobId));
+    }
+
+    /**
+     * 计划级报告：一个计划包含多条航线时，缺陷、识别文件按计划内全部作业一起汇总成一份报告。
+     * jobIds 第一条用于报告文件名和任务时间，其余作业的识别结果追加在同一份文档里。
+     */
+    public void genNormalPatrolTaskWordNew(String reportId, String jobId, List<String> jobIds) {
         // 1. 从数据库获取巡检任务、缺陷等信息
         uavReportEntity uavReportEntity = uavReportMapper.selectById(reportId);
         String taskName = uavReportEntity.getName();
@@ -1652,7 +1694,7 @@ public class uavReportServiceImpl implements uavReportService {
 
 //      结果显示的是有recg_points表里有数据的，没有就不显示
         List<RecgPointsEntity> recgPointsEntities =  recgPointsEntityMapper.selectList(new LambdaQueryWrapper<RecgPointsEntity>()
-                .eq(RecgPointsEntity::getTaskPatrolledId, jobId));
+                .in(RecgPointsEntity::getTaskPatrolledId, jobIds));
 
         // 6. 添加缺陷详情
         // 缺陷详情表格表头
@@ -1894,7 +1936,7 @@ public class uavReportServiceImpl implements uavReportService {
             document.createParagraph().createRun().addBreak();
 
             RecgFileEntity recgFileEntity = recgFileEntityMapper.selectOne(new LambdaQueryWrapper<RecgFileEntity>()
-                    .eq(RecgFileEntity::getTaskPatrolledId, jobId)
+                    .in(RecgFileEntity::getTaskPatrolledId, jobIds)
                     .eq(RecgFileEntity::getPresetNo, recgPointsEntity.getPresetNo())
                     .eq(RecgFileEntity::getPicType,recgPointsEntity.getPicType()));
 
