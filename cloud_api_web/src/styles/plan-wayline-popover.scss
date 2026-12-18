@@ -1,0 +1,59 @@
+// 多航线计划“等 N 条”弹层：表格为深色主题，弹层需一致，否则白色底上的浅色文字无法辨认。
+// 弹层由 el-popover 默认 teleport 到 body，因此必须写成全局样式。
+.el-popover.plan-wayline-popover {
+  padding: 0;
+  background: #0a2542;
+  border: 1px solid #1b4b7a;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+
+.el-popover.plan-wayline-popover .el-popper__arrow::before {
+  background: #0a2542;
+  border-color: #1b4b7a;
+}
+
+.el-popover.plan-wayline-popover .plan-wayline-list {
+  max-height: 300px;
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.el-popover.plan-wayline-popover .plan-wayline-list-title {
+  padding: 4px 14px 8px;
+  color: #8fcaff;
+  font-size: 12px;
+  border-bottom: 1px solid #1b4b7a;
+  margin-bottom: 4px;
+}
+
+.el-popover.plan-wayline-popover .plan-wayline-item {
+  display: flex;
+  align-items: center;
+  padding: 6px 14px;
+  color: #e6f2ff;
+  font-size: 13px;
+}
+
+.el-popover.plan-wayline-popover .plan-wayline-item:hover {
+  background: rgba(65, 176, 255, 0.16);
+}
+
+.el-popover.plan-wayline-popover .plan-wayline-index {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  line-height: 22px;
+  text-align: center;
+  border-radius: 11px;
+  background: rgba(65, 176, 255, 0.25);
+  color: #8fcaff;
+  font-size: 12px;
+  margin-right: 10px;
+}
+
+.el-popover.plan-wayline-popover .plan-wayline-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
