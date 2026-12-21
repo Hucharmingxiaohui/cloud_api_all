@@ -5,6 +5,10 @@ import com.dji.sample.manage.model.dto.DeviceFirmwareUpgradeDTO;
 import com.dji.sample.manage.service.IDevicePayloadService;
 import com.dji.sample.manage.service.IDeviceRedisService;
 import com.dji.sample.manage.service.IDeviceService;
+import com.dji.sdk.cloudapi.device.DeviceDomainEnum;
+import com.dji.sdk.cloudapi.device.DeviceSubTypeEnum;
+import com.dji.sdk.cloudapi.device.DeviceTypeEnum;
+import com.dji.sdk.cloudapi.device.ThermalPaletteStyleEnum;
 import com.dji.sdk.common.HttpResultResponse;
 import com.dji.sdk.common.PaginationData;
 import com.dji.sdk.common.SDKManager;
@@ -90,10 +94,36 @@ public class DeviceController {
             return HttpResultResponse.error("device not found.");
         }
         DeviceDTO device = deviceOpt.get();
+        // 页面传入的可能是机场 sn，红外相机挂在子设备无人机上，先定位无人机
+        if (DeviceDomainEnum.DOCK == device.getDomain() && StringUtils.hasText(device.getChildDeviceSn())) {
+            Optional<DeviceDTO> droneOpt = deviceService.getDeviceBySn(device.getChildDeviceSn());
+            if (droneOpt.isPresent()) {
+                deviceSn = droneOpt.get().getDeviceSn();
+                device = droneOpt.get();
+            }
+        }
         String position = payloadService.findThermalPayloadPosition(deviceSn, device.getType(), device.getSubType());
-        return position == null ? HttpResultResponse.success((Object) null)
-                : HttpResultResponse.success(device.getType().getType() + "-" + device.getSubType().getSubType()
-                        + "-" + position);
+        if (position == null) {
+            return HttpResultResponse.success((Object) null);
+        }
+        // 返回红外相机的 payload_index（相机类型而非机身类型），例如 M4TD 的红外相机为 99-0-0
+        DeviceTypeEnum thermalCameraType = thermalCameraType(device.getType(), device.getSubType());
+        return HttpResultResponse.success(thermalCameraType.getType() + "-0-" + position);
+    }
+
+    /**
+     * 机型对应的红外相机类型。机场随机型通常只带一台红外相机，位置由 payload 决定。
+     */
+    private DeviceTypeEnum thermalCameraType(DeviceTypeEnum droneType, DeviceSubTypeEnum subType) {
+        int type = droneType.getType();
+        if (type == DeviceTypeEnum.M4D.getType()) {
+            return subType != null && subType.getSubType() == 1 ? DeviceTypeEnum.M4TD_CAMERA : DeviceTypeEnum.M4D_CAMERA;
+        }
+        if (type == DeviceTypeEnum.M3D.getType()) {
+            return subType != null && subType.getSubType() == 1 ? DeviceTypeEnum.M3TD_CAMERA : DeviceTypeEnum.M3D_CAMERA;
+        }
+        // 老旧机型（M30T/H20T 等）返回自身相机类型
+        return droneType;
     }
 
     /**
@@ -227,4 +257,17 @@ public class DeviceController {
         return PropertySetReplyResultEnum.SUCCESS.getResult() == result ?
                 HttpResultResponse.success() : HttpResultResponse.error(result, String.valueOf(result));
     }
+
+    /**
+     * 读取红外相机最近一次设置的调色盘样式，无人机未开机时用于展示当前铁红开关状态。
+     * 没有设置记录时返回 null，由前端按默认值处理。
+     */
+    @GetMapping("/{workspace_id}/devices/{device_sn}/thermal-palette")
+    public HttpResultResponse<Object> getThermalPaletteStyle(@PathVariable("workspace_id") String workspaceId,
+                                                             @PathVariable("device_sn") String deviceSn,
+                                                             @RequestParam("payload_index") String payloadIndex) {
+        ThermalPaletteStyleEnum style = deviceService.getThermalPaletteStyle(workspaceId, deviceSn, payloadIndex);
+        return HttpResultResponse.success((Object) (style == null ? null : style.getStyle()));
+    }
+
 }

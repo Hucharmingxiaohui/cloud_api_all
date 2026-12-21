@@ -482,7 +482,7 @@
 <script setup lang="ts">
 import { defineProps, reactive, ref, watch, computed, onMounted, watchEffect } from 'vue'
 import { Select, message, Button } from 'ant-design-vue'
-import { PayloadInfo, DeviceInfoType, DockBasicOsd, ControlSource, DeviceOsdCamera, DrcStateEnum } from '/@/types/device'
+import { PayloadInfo, DeviceInfoType, DockBasicOsd, ControlSource, DeviceOsdCamera, DrcStateEnum, EModeCode } from '/@/types/device'
 import { useMyStore } from '/@/store'
 import { postDrcEnter, postDrcExit, postSpeakerDrcEnter, postSpeakerDrcExit } from '/@/api/drc'
 import { useMqtt, DeviceTopicInfo } from '/@/components/g-map/use-mqtt'
@@ -508,7 +508,7 @@ import DroneControlInfoPanel from '/@/components/g-map/DroneControlInfoPanel.vue
 import { noDebugCmdList as baseCmdList, DeviceCmdItem, DeviceCmd } from '/@/types/device-cmd'
 import { useDockControl } from '/@/components/g-map/use-dock-control'
 import droneSetting from './dock-setting.vue'
-import { setThermalPalette, applyThermalPalette, getDevicePayloadIndexes } from '/@/api/device-setting'
+import { setThermalPalette, getDevicePayloadIndexes, getThermalPaletteStyle } from '/@/api/device-setting'
 import { ELocalStorageKey } from '/@/types'
 
 const props = defineProps<{
@@ -531,13 +531,25 @@ function isThermalPayloadIndex (payloadIndex?: string) {
 // 无人机未开机时没有 OSD，按数据库记录与机型定位红外相机
 const offlineThermalPayloadIndex = ref('')
 const offlineThermalLoaded = ref(false)
+// 无人机未开机时从数据库读取最近设置的调色盘样式，刷新页面后仍能显示当前铁红开关状态
+const storedThermalPaletteStyle = ref<number | null>(null)
+const offlineThermalLoading = ref(false)
 async function loadOfflineThermalPayload (workspaceId: string) {
-  if (offlineThermalLoaded.value) return
-  const result = await getDevicePayloadIndexes(workspaceId, props.sn).catch(() => null)
-  offlineThermalLoaded.value = true
-  offlineThermalPayloadIndex.value = result?.code === 0 && isThermalPayloadIndex(result.data)
-    ? result.data
-    : ''
+  if (offlineThermalLoaded.value || offlineThermalLoading.value || !workspaceId || !props.sn) return
+  offlineThermalLoading.value = true
+  try {
+    const result = await getDevicePayloadIndexes(workspaceId, props.sn).catch(() => null)
+    offlineThermalLoaded.value = !!result
+    offlineThermalPayloadIndex.value = result?.code === 0 && isThermalPayloadIndex(result.data)
+      ? result.data
+      : ''
+    if (offlineThermalPayloadIndex.value) {
+      const stored = await getThermalPaletteStyle(workspaceId, props.sn, offlineThermalPayloadIndex.value).catch(() => null)
+      storedThermalPaletteStyle.value = stored?.code === 0 && typeof stored.data === 'number' ? stored.data : null
+    }
+  } finally {
+    offlineThermalLoading.value = false
+  }
 }
 const thermalPayloadIndex = computed(() => {
   const payloads = props.deviceInfo?.device?.payload || []
@@ -553,11 +565,13 @@ const thermalPaletteStyle = computed(() => {
     .find(item => item.payload_index === thermalPayloadIndex.value)
   const reported = payload?.thermal_current_palette_style
   if (typeof reported === 'number') return reported
-  return thermalPalettePending.value ?? THERMAL_BLACK_WHITE
+  return thermalPalettePending.value ?? storedThermalPaletteStyle.value ?? THERMAL_BLACK_WHITE
 })
-// 无人机未上报 OSD 时无法读取实际调色盘，开关显示的是已下发的目标值
-const thermalPaletteOffline = computed(() => !(props.deviceInfo?.device?.payload || [])
-  .some(item => typeof item.thermal_current_palette_style === 'number'))
+// 无人机是否开机：开机后 OSD 才会带上无人机遥测与相机负载
+const dronePowerOn = computed(() => {
+  const mode = props.deviceInfo?.device?.mode_code
+  return mode !== undefined && mode !== EModeCode.Disconnected
+})
 
 async function onToggleThermalPalette () {
   const workspaceId = localStorage.getItem(ELocalStorageKey.WorkspaceId) || ''
@@ -565,9 +579,10 @@ async function onToggleThermalPalette () {
     message.error('未找到当前工作空间')
     return
   }
-  // 无人机未开机时没有 OSD，先按数据库记录的负载定位红外相机
-  if (thermalPaletteOffline.value) {
-    await loadOfflineThermalPayload(workspaceId)
+  // 无人机未开机时拒绝切换，开关状态保持不变
+  if (!dronePowerOn.value) {
+    message.warning('红外铁红切换需要先开启无人机，请开机后再操作')
+    return
   }
   const payloadIndex = thermalPayloadIndex.value
   if (!payloadIndex) {
@@ -577,8 +592,7 @@ async function onToggleThermalPalette () {
   const nextStyle = thermalPaletteStyle.value === THERMAL_IRONBOW
     ? THERMAL_BLACK_WHITE
     : THERMAL_IRONBOW
-  // 无人机未开机时无法获取负载控制权，由后端按数据库信息保存期望值，开机或下发任务时自动应用
-  if (!thermalPaletteOffline.value && !checkPayloadAuth(payloadSelectInfo.controlSource)) {
+  if (!checkPayloadAuth(payloadSelectInfo.controlSource)) {
     const authed = await authPayload(props.sn, payloadIndex)
     if (!authed) {
       message.error('获取负载控制权失败，请检查无人机在线状态或控制权占用情况')
@@ -595,16 +609,11 @@ async function onToggleThermalPalette () {
       }
     })
     if (result.code !== 0) throw new Error(result.message || '红外调色盘切换失败')
+    // 设置成功后刷新数据库记录与开关显示
     thermalPalettePending.value = nextStyle
+    storedThermalPaletteStyle.value = nextStyle
     const target = nextStyle === THERMAL_IRONBOW ? '铁红' : '黑白'
-    if (thermalPaletteOffline.value) {
-      // 设置已保存，立即尝试应用，保证随后的航线任务按该设置下发
-      await applyThermalPalette(workspaceId, props.sn).catch(() => null)
-      message.success(`已设置为${target}模式，下发航线任务时自动应用`)
-    } else {
-      // 指令已下发，以设备 OSD 上报的实际调色盘为准刷新开关
-      message.success(`已切换为${target}模式`)
-    }
+    message.success(`已切换为${target}模式`)
   } catch (error: any) {
     message.error(error?.message || '红外调色盘切换失败')
   } finally {
@@ -1042,6 +1051,18 @@ watch(() => props.deviceInfo.device, (droneOsd) => {
   immediate: true,
   deep: true
 })
+
+// 无人机未开机时提前读取数据库记录，进入页面即可显示当前红外铁红开关状态。
+// sn / workspaceId 可能晚于组件创建才有值，且换设备后需要重新读取。
+watch(
+  () => [props.sn, localStorage.getItem(ELocalStorageKey.WorkspaceId)] as const,
+  ([sn, workspaceId]) => {
+    if (!sn || !workspaceId) return
+    offlineThermalLoaded.value = false
+    loadOfflineThermalPayload(workspaceId)
+  },
+  { immediate: true }
+)
 
 // ws 消息通知
 const { droneControlSource, payloadControlSource } = useDroneControlWsEvent(props.sn, computed(() => payloadSelectInfo.value))

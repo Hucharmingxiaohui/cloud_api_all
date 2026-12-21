@@ -48,3 +48,10 @@ export async function setThermalPalette (workspaceId: string, deviceSn: string, 
   const resp = await request.put(`${MNG_API_PREFIX}/devices/${workspaceId}/devices/${deviceSn}/property`, body)
   return resp.data
 }
+
+// 读取红外相机最近一次设置的调色盘样式（无人机未开机时展示当前铁红开关状态）
+//  /manage/api/v1/devices/{{workspace_id}}/devices/{{device_sn}}/thermal-palette?payload_index=xx-x-x
+export async function getThermalPaletteStyle (workspaceId: string, deviceSn: string, payloadIndex: string): Promise<IWorkspaceResponse<number | null>> {
+  const resp = await request.get(`${MNG_API_PREFIX}/devices/${workspaceId}/devices/${deviceSn}/thermal-palette?payload_index=${encodeURIComponent(payloadIndex)}`)
+  return resp.data
+}

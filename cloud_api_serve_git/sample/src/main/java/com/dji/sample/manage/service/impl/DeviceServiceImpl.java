@@ -87,6 +87,9 @@ public class DeviceServiceImpl implements IDeviceService {
     private IWorkspaceService workspaceService;
 
     @Autowired
+    private IThermalPaletteService thermalPaletteService;
+
+    @Autowired
     private IDevicePayloadService payloadService;
 
     @Autowired
@@ -608,6 +611,10 @@ public class DeviceServiceImpl implements IDeviceService {
                 String position = requestedIndex.substring(requestedIndex.lastIndexOf('-') + 1);
                 RedisOpsUtils.set(RedisConst.THERMAL_PALETTE_PENDING_PREFIX + dockSn,
                         position + ":" + style.getStyle());
+                // 无人机未开机时没有 OSD，把设置落到数据库，供页面读取当前铁红开关状态
+                // 机场缓存的子设备 sn 可能为空，此时按请求方传入的 sn 记录
+                String droneSn = StringUtils.hasText(childSn) ? childSn : dockSn;
+                thermalPaletteService.savePaletteStyle(workspaceId, droneSn, requestedIndex, style);
                 return PropertySetReplyResultEnum.SUCCESS.getResult();
             }
 
@@ -621,6 +628,10 @@ public class DeviceServiceImpl implements IDeviceService {
             PropertySetReplyResultEnum ack = abstractPropertyService.propertySet(
                     SDKManager.getDeviceSDK(dockSn), propertyEnum.getProperty(), request);
             if (ack == null) throw new IllegalStateException("Thermal palette: missing property ACK.");
+            if (PropertySetReplyResultEnum.SUCCESS == ack) {
+                String droneSn = StringUtils.hasText(childSn) ? childSn : dockSn;
+                thermalPaletteService.savePaletteStyle(workspaceId, droneSn, requestedIndex, style);
+            }
             return ack.getResult();
         }
 
@@ -642,6 +653,26 @@ public class DeviceServiceImpl implements IDeviceService {
         PropertySetReplyResultEnum result = abstractPropertyService.propertySet(
                 SDKManager.getDeviceSDK(dockSn), propertyEnum.getProperty(), baseModel);
         return result.getResult();
+    }
+
+    /**
+     * 读取红外相机最近一次设置的调色盘样式。
+     */
+    @Override
+    public ThermalPaletteStyleEnum getThermalPaletteStyle(String workspaceId, String deviceSn, String payloadIndex) {
+        ThermalPaletteStyleEnum style = thermalPaletteService.getPaletteStyle(workspaceId, deviceSn, payloadIndex);
+        if (style != null) {
+            return style;
+        }
+        // 页面可能用机场 SN 查询，而记录按无人机 SN 保存，这里补一次子设备 sn 的查询
+        String childSn = deviceRedisService.getDeviceOnline(deviceSn).map(DeviceDTO::getChildDeviceSn).orElse(null);
+        if (!StringUtils.hasText(childSn)) {
+            childSn = this.getDeviceBySn(deviceSn).map(DeviceDTO::getChildDeviceSn).orElse(null);
+        }
+        if (!StringUtils.hasText(childSn)) {
+            return null;
+        }
+        return thermalPaletteService.getPaletteStyle(workspaceId, childSn, payloadIndex);
     }
 
     @Override

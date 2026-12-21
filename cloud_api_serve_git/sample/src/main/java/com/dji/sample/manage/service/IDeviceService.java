@@ -197,4 +197,10 @@ public interface IDeviceService {
     void pushOsdDataToWeb(String workspaceId, BizCodeEnum codeEnum, String sn, Object data);
 
     void updateFlightControl(DeviceDTO gateway, ControlSourceEnum controlSource);
+
+    /**
+     * 读取红外相机最近一次设置的调色盘样式，无人机未开机时用于展示当前状态。
+     */
+    com.dji.sdk.cloudapi.device.ThermalPaletteStyleEnum getThermalPaletteStyle(String workspaceId,
+                                                                              String deviceSn, String payloadIndex);
 }
