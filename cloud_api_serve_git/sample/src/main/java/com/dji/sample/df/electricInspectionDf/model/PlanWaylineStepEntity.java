@@ -24,6 +24,8 @@ public class PlanWaylineStepEntity implements Serializable {
     public static final String SUCCESS = "SUCCESS";
     public static final String FAILED = "FAILED";
     public static final String SKIPPED = "SKIPPED";
+    /** 用户在多航线执行中途终止，后续航线暂停执行；恢复后回到 PENDING 继续调度。 */
+    public static final String HOLD = "HOLD";
 
     @TableId(type = IdType.AUTO)
     private Long id;

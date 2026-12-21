@@ -435,12 +435,16 @@ public class WaylineJobServiceImpl implements IWaylineJobService {
             return;
         }
         Map<String, Integer> totalByPlan = new HashMap<>();
+        Map<String, Boolean> heldByPlan = new HashMap<>();
         for (PlanWaylineStepEntity step : planWaylineStepMapper.selectList(
                 new LambdaQueryWrapper<PlanWaylineStepEntity>()
                         .in(PlanWaylineStepEntity::getPlanId,
                                 steps.stream().map(PlanWaylineStepEntity::getPlanId)
                                         .distinct().collect(Collectors.toList())))) {
             totalByPlan.merge(step.getPlanId(), 1, Integer::sum);
+            if (PlanWaylineStepEntity.HOLD.equals(step.getStatus())) {
+                heldByPlan.put(step.getPlanId(), true);
+            }
         }
         Map<String, PlanWaylineStepEntity> stepByJob = new HashMap<>();
         for (PlanWaylineStepEntity step : steps) {
@@ -452,6 +456,8 @@ public class WaylineJobServiceImpl implements IWaylineJobService {
                 dto.setPlanStepSeq(step.getSeq());
                 dto.setPlanStepTotal(totalByPlan.get(step.getPlanId()));
                 dto.setPlanRunId(step.getRunId());
+                dto.setPlanId(step.getPlanId());
+                dto.setPlanHeld(Boolean.TRUE.equals(heldByPlan.get(step.getPlanId())));
             }
         }
     }

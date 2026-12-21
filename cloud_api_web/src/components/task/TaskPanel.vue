@@ -309,9 +309,49 @@
                 link
                 type="primary"
                 class="preview"
-                @click="openPlanRunReport(scope.row.plan_run_id)"
-                >本次完整报告</el-button
+                :loading="reportGenerating.has(scope.row.plan_run_id)"
+                @click="onGeneratePlanRunReport(scope.row.plan_run_id)"
+                >生成完整报告</el-button
               >
+              <el-button
+                v-if="scope.row.plan_run_id"
+                size="small"
+                link
+                type="success"
+                class="preview"
+                @click="onDownloadPlanRunReport(scope.row.plan_run_id)"
+                >下载完整报告</el-button
+              >
+              <el-popconfirm
+                v-if="scope.row.plan_id && scope.row.plan_held"
+                width="240"
+                confirm-button-text="确定"
+                cancel-button-text="取消"
+                icon-color="#626AEF"
+                title="恢复后将从当前进度继续执行剩余航线，确定恢复吗？"
+                @confirm="onResumeMultiWayline(scope.row)"
+              >
+                <template #reference>
+                  <el-button size="small" link type="success" class="preview"
+                    >恢复任务</el-button
+                  >
+                </template>
+              </el-popconfirm>
+              <el-popconfirm
+                v-else-if="scope.row.plan_id && [TaskStatus.Wait, TaskStatus.Carrying, TaskStatus.Paused].includes(scope.row.status)"
+                width="240"
+                confirm-button-text="确定"
+                cancel-button-text="取消"
+                icon-color="#E6A23C"
+                title="终止后当前航线立即停止，后续航线不再执行，确定终止吗？"
+                @confirm="onTerminateMultiWayline(scope.row)"
+              >
+                <template #reference>
+                  <el-button size="small" link type="danger" class="preview"
+                    >终止任务</el-button
+                  >
+                </template>
+              </el-popconfirm>
               <el-popconfirm
                 v-if="scope.row.status === TaskStatus.Carrying"
                 width="220"
@@ -384,7 +424,7 @@ import { ElButton, ElDialog, ElUpload, ElMessageBox, ElMessage } from 'element-p
 import { TableState } from 'ant-design-vue/lib/table/interface'
 import { onMounted, watch, provide, reactive, ref, nextTick, onUnmounted } from 'vue'
 import { IPage } from '/@/api/http/type'
-import { deleteTask, updateTaskStatus, UpdateTaskStatus, getWaylineJobs, Task, uploadMediaFileNow, getTaskResult, poweroffCf, batchDeleteTaskApi, deleteOtherTask, getWaylineBreakpoint, breakpointResume } from '/@/api/wayline'
+import { deleteTask, updateTaskStatus, UpdateTaskStatus, getWaylineJobs, Task, uploadMediaFileNow, getTaskResult, poweroffCf, batchDeleteTaskApi, deleteOtherTask, getWaylineBreakpoint, breakpointResume, terminateMultiWaylineApi, resumeMultiWaylineApi } from '/@/api/wayline'
 import { useMyStore } from '/@/store'
 import { ELocalStorageKey, ERouterName, EDeviceTypeName } from '/@/types/enums'
 import { useFormatTask } from './use-format-task'
@@ -402,7 +442,7 @@ import CustomTree from '/@/components/substationTree.vue'
 import { getRoot } from '/@/root'
 import { Search, Refresh, Plus, Delete, Download, ArrowDown } from '@element-plus/icons-vue'
 import { CURRENT_CONFIG } from '/@/api/http/config'
-import { createPlanRunReportApi, downloadPlanRunReportApi } from '/@/api/media'
+import { createPlanRunReportApi, downloadPlanRunReportApi, getPlanRunReportStatusApi } from '/@/api/media'
 const router = useRouter()
 const transfers = ref<InstanceType<typeof ConstructionTransfers>>()
 const showTransfers = ref(false)
@@ -625,9 +665,9 @@ function toTaskResult (val) {
 }
 
 /**
- * 多航线计划：查看本次执行批次的完整报告（只生成一次，已生成直接下载）
+ * 多航线计划：生成本次执行批次的完整报告，并等待后台生成结果
  */
-async function openPlanRunReport (runId: string) {
+async function onGeneratePlanRunReport (runId: string) {
   if (!runId) return
   try {
     const response = await createPlanRunReportApi(runId)
@@ -635,9 +675,65 @@ async function openPlanRunReport (runId: string) {
       ElMessage.warning((response as any).message || '报告生成失败')
       return
     }
+    reportGenerating.value.add(runId)
+    await waitPlanRunReport(runId)
+  } catch (error) {
+    console.error('生成本次完整报告失败:', error)
+    ElMessage.error('生成报告失败，请稍后重试')
+  } finally {
+    reportGenerating.value.delete(runId)
+  }
+}
+
+/**
+ * 等待后台报告生成结束，最多约 4 分钟
+ */
+async function waitPlanRunReport (runId: string): Promise<string> {
+  for (let i = 0; i < 120; i++) {
+    await new Promise(resolve => setTimeout(resolve, 2000))
+    try {
+      const res = await getPlanRunReportStatusApi(runId)
+      const status = (res as any).data?.status || ''
+      if (status === 'SUCCESS') {
+        ElMessage.success('报告生成成功，可点击下载完整报告')
+        return status
+      }
+      if (status === 'FAILED') {
+        ElMessage.error((res as any).data?.message || '报告生成失败')
+        return status
+      }
+    } catch (error) {
+      console.error('查询报告生成状态失败:', error)
+    }
+  }
+  ElMessage.warning('报告仍在生成中，请稍后再点击下载完整报告')
+  return 'GENERATING'
+}
+
+/**
+ * 多航线计划：下载完整报告，生成中时提示等待
+ */
+async function onDownloadPlanRunReport (runId: string) {
+  if (!runId) return
+  if (reportGenerating.value.has(runId)) {
+    ElMessage.warning('报告正在生成中，请稍候再下载')
+    return
+  }
+  try {
+    const statusRes = await getPlanRunReportStatusApi(runId)
+    const status = (statusRes as any).data?.status || ''
+    if (status === 'GENERATING') {
+      ElMessage.warning('报告正在生成中，请稍候再下载')
+      return
+    }
+    if (status === 'FAILED') {
+      ElMessage.error((statusRes as any).data?.message || '报告生成失败，请重新生成')
+      return
+    }
     const data = await downloadPlanRunReportApi(runId)
-    if (!data) {
-      ElMessage.warning('报告文件不存在')
+    // 未就绪时后端返回 JSON 业务结果（响应类型为 application/json），而不是 xls 二进制
+    if (!data || (data.type && String(data.type).includes('json'))) {
+      ElMessage.warning('报告尚未生成完成，请稍候再试')
       return
     }
     const url = window.URL.createObjectURL(new Blob([data]))
@@ -649,8 +745,8 @@ async function openPlanRunReport (runId: string) {
     document.body.removeChild(link)
     window.URL.revokeObjectURL(url)
   } catch (error) {
-    console.error('获取本次完整报告失败:', error)
-    ElMessage.error('获取报告失败，请稍后重试')
+    console.error('下载本次完整报告失败:', error)
+    ElMessage.error('下载报告失败，请稍后重试')
   }
 }
 
@@ -671,6 +767,8 @@ function getPlans () {
 
 // 存在断点可续飞的任务 id 集合
 const breakpointJobIds = ref(new Set<string>())
+// 正在等待后台生成完整报告的执行批次，用于按钮 loading 与下载前拦截
+const reportGenerating = ref(new Set<string>())
 
 /**
  * 拉取列表内各任务的断点信息，标记可断点续飞的任务
@@ -705,6 +803,44 @@ async function onBreakpointResume (row: any) {
   message.success('断点续飞任务下发成功')
   breakpointJobIds.value.delete(row.job_id)
   getPlans()
+}
+
+/**
+ * 终止多航线：停止当前航线，后续航线不再执行
+ */
+async function onTerminateMultiWayline (row: any) {
+  if (!row.plan_id) return
+  try {
+    const res = await terminateMultiWaylineApi(row.plan_id)
+    if (res.code !== 0) {
+      message.error(res.message || '终止失败')
+      return
+    }
+    message.success('已终止，后续航线不再执行')
+    getPlans()
+  } catch (error) {
+    console.error('终止多航线失败:', error)
+    message.error('终止失败，请稍后重试')
+  }
+}
+
+/**
+ * 恢复多航线：把挂起的航线放回调度链
+ */
+async function onResumeMultiWayline (row: any) {
+  if (!row.plan_id) return
+  try {
+    const res = await resumeMultiWaylineApi(row.plan_id)
+    if (res.code !== 0) {
+      message.error(res.message || '恢复失败')
+      return
+    }
+    message.success('已恢复，将按电量继续执行')
+    getPlans()
+  } catch (error) {
+    console.error('恢复多航线失败:', error)
+    message.error('恢复失败，请稍后重试')
+  }
 }
 
 // 重置

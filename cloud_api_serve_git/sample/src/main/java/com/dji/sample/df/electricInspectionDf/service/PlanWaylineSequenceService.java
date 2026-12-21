@@ -40,6 +40,22 @@ public class PlanWaylineSequenceService {
     @Autowired
     private IDeviceRedisService deviceRedisService;
 
+    /** 多航线每天允许执行到该时间为止，之后不再下发新航线（夜间飞行风险高）。 */
+    @org.springframework.beans.factory.annotation.Value("${multi-wayline.daily-deadline:18:00}")
+    private String dailyDeadlineText;
+
+    private java.time.LocalTime dailyDeadline = java.time.LocalTime.of(18, 0);
+
+    @javax.annotation.PostConstruct
+    void initDeadline() {
+        try {
+            dailyDeadline = java.time.LocalTime.parse(dailyDeadlineText.trim());
+        } catch (Exception e) {
+            log.warn("多航线截止时间配置无效，回退为 18:00: {}", dailyDeadlineText);
+            dailyDeadline = java.time.LocalTime.of(18, 0);
+        }
+    }
+
     /**
      * 保存计划下的航线次序。只有多航线计划才写入，单航线计划保持原有执行路径。
      */
@@ -159,6 +175,74 @@ public class PlanWaylineSequenceService {
     }
 
     /**
+     * 终止多航线计划的后续链路：把尚未下发的航线（WAITING/PENDING）挂起为 HOLD，
+     * 调度器不会再推进它们。当前正在执行的航线由调用方单独停止。
+     */
+    public int holdRemaining(String planId) {
+        int affected = 0;
+        for (PlanWaylineStepEntity step : steps(planId)) {
+            if (PlanWaylineStepEntity.WAITING.equals(step.getStatus())
+                    || PlanWaylineStepEntity.PENDING.equals(step.getStatus())) {
+                PlanWaylineStepEntity update = new PlanWaylineStepEntity();
+                update.setId(step.getId());
+                update.setStatus(PlanWaylineStepEntity.HOLD);
+                update.setMessage("用户终止多航线执行，后续航线已挂起");
+                update.setUpdateTime(System.currentTimeMillis());
+                stepMapper.updateById(update);
+                affected++;
+            }
+        }
+        return affected;
+    }
+
+    /**
+     * 恢复被终止的多航线链路：把 HOLD 恢复为 PENDING，重新进入调度。
+     * 恢复后由调度器在机场电量达标时下发下一条。
+     */
+    public int resumeHeld(String planId) {
+        int affected = 0;
+        for (PlanWaylineStepEntity step : steps(planId)) {
+            if (PlanWaylineStepEntity.HOLD.equals(step.getStatus())) {
+                PlanWaylineStepEntity update = new PlanWaylineStepEntity();
+                update.setId(step.getId());
+                update.setStatus(PlanWaylineStepEntity.PENDING);
+                update.setMessage("");
+                update.setUpdateTime(System.currentTimeMillis());
+                stepMapper.updateById(update);
+                affected++;
+            }
+        }
+        return affected;
+    }
+
+    /** 该计划是否处于“用户终止后挂起”状态，用于任务列表展示恢复按钮。 */
+    public boolean hasHeldSteps(String planId) {
+        return steps(planId).stream()
+                .anyMatch(s -> PlanWaylineStepEntity.HOLD.equals(s.getStatus()));
+    }
+
+    /**
+     * 某个执行批次是否仍在进行：还存在未下发的待执行航线或正在执行的航线。
+     * 用于决定报告是否需要按最新进度重新生成。
+     */
+    public boolean runStillRunning(String runId) {
+        return stepMapper.selectList(new LambdaQueryWrapper<PlanWaylineStepEntity>()
+                        .eq(PlanWaylineStepEntity::getRunId, runId))
+                .stream()
+                .anyMatch(s -> PlanWaylineStepEntity.PENDING.equals(s.getStatus())
+                        || PlanWaylineStepEntity.IN_PROGRESS.equals(s.getStatus())
+                        || PlanWaylineStepEntity.WAITING.equals(s.getStatus()));
+    }
+
+    /**
+     * 是否已超过当天允许执行多航线的截止时间（默认 18:00，夜间飞行风险高）。
+     * 截止后不再下发新的航线，正在执行的那一条由调用方单独停止。
+     */
+    public boolean pastDailyDeadline(java.time.LocalDateTime now) {
+        return !now.toLocalTime().isBefore(dailyDeadline);
+    }
+
+    /**
      * 把作业挂到某个步骤上。下发成功后才能拿到 jobId。
      */
     public void bindJob(PlanWaylineStepEntity step, String jobId) {
@@ -201,6 +285,7 @@ public class PlanWaylineSequenceService {
                 .in(PlanWaylineStepEntity::getStatus,
                         PlanWaylineStepEntity.WAITING,
                         PlanWaylineStepEntity.PENDING,
+                        PlanWaylineStepEntity.HOLD,
                         PlanWaylineStepEntity.IN_PROGRESS));
         return running == null || running == 0;
     }
@@ -331,11 +416,14 @@ public class PlanWaylineSequenceService {
      * 单航线计划不写 step 表，这里天然不会返回。
      */
     public List<PubWaylineJobPlanDfEntity> plansWaitingAdvance() {
-        // 只有 PENDING 才算“可推进”；WAITING 是尚未点执行的计划，必须排除
-        List<PlanWaylineStepEntity> pendingSteps = stepMapper.selectList(
+        // PENDING 是可推进的航线；IN_PROGRESS 也要纳入，才能在夜间截止时停下正在飞的航线。
+        // WAITING 是尚未点执行的计划，HOLD 是用户终止的，都必须排除。
+        List<PlanWaylineStepEntity> activeSteps = stepMapper.selectList(
                 new LambdaQueryWrapper<PlanWaylineStepEntity>()
-                        .eq(PlanWaylineStepEntity::getStatus, PlanWaylineStepEntity.PENDING));
-        List<String> planIds = pendingSteps.stream()
+                        .in(PlanWaylineStepEntity::getStatus,
+                                PlanWaylineStepEntity.PENDING,
+                                PlanWaylineStepEntity.IN_PROGRESS));
+        List<String> planIds = activeSteps.stream()
                 .map(PlanWaylineStepEntity::getPlanId)
                 .distinct()
                 .collect(java.util.stream.Collectors.toList());

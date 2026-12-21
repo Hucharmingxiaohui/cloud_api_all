@@ -279,7 +279,13 @@ public class CollectionXlsReportService {
                         OrdinaryPhotoMatcher.matchForReport(job.getFileId(), points, photos);
                 Map<MediaFileEntity, UniPoint> mapping = new LinkedHashMap<>(reportMatch.getMatchedMap());
                 for (String issue : reportMatch.getIssues()) issues.add("航线=" + bounded(job.getFileId()) + "；" + issue);
-                Path directory = base.resolve(job.getJobId()).toRealPath();
+                // 执行中途生成报告时，正在飞行的航线目录可能尚未创建，按缺图处理而不是中断整份报告
+                Path jobDirectory = base.resolve(job.getJobId());
+                if (!Files.isDirectory(jobDirectory)) {
+                    issues.add("任务=" + bounded(job.getJobId()) + "；航线=" + bounded(job.getFileId()) + "；原因=原图目录尚未生成（航线可能仍在执行），已跳过");
+                    continue;
+                }
+                Path directory = jobDirectory.toRealPath();
                 if (!directory.startsWith(base)) throw new IllegalArgumentException("原图目录无效：" + job.getJobId());
 
                 for (MediaFileEntity photo : photos) {
@@ -291,8 +297,10 @@ public class CollectionXlsReportService {
                         issues.add("任务=" + bounded(job.getJobId()) + "；文件名无扩展名，已跳过");
                         continue;
                     }
-                    Path imagePath = directory.resolve("1_" + name.substring(0, name.lastIndexOf('.')) + ".jpg").toRealPath();
-                    if (!imagePath.startsWith(directory) || !Files.isRegularFile(imagePath)) {
+                    Path candidate = directory.resolve("1_" + name.substring(0, name.lastIndexOf('.')) + ".jpg");
+                    boolean readable = Files.isRegularFile(candidate);
+                    Path imagePath = readable ? candidate.toRealPath() : candidate;
+                    if (!readable || !imagePath.startsWith(directory) || !Files.isRegularFile(imagePath)) {
                         issues.add("任务=" + bounded(job.getJobId()) + "；文件名=" + bounded(name) + "；原因=原图缺失，已跳过");
                         continue;
                     }

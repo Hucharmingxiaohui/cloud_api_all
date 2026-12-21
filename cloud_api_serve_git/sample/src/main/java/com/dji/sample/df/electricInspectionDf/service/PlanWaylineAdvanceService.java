@@ -35,7 +35,7 @@ public class PlanWaylineAdvanceService {
 
     @Lazy
     @Autowired
-    private com.dji.sample.df.uavCommonHandleDf.service.impl.CollectionXlsReportService selectionXlsReportService;
+    private com.dji.sample.df.uavCommonHandleDf.service.impl.PlanRunReportTaskService planRunReportTaskService;
 
     /**
      * 作业结束时调用。非多航线计划直接返回。
@@ -100,6 +100,15 @@ public class PlanWaylineAdvanceService {
         boolean running = sequenceService.steps(planId).stream()
                 .anyMatch(s -> PlanWaylineStepEntity.IN_PROGRESS.equals(s.getStatus()));
         if (running) {
+            // 已过截止时间：让当前这条飞完，但不再下发后续航线
+            if (sequenceService.pastDailyDeadline(java.time.LocalDateTime.now())) {
+                holdRemaining(plan);
+            }
+            return;
+        }
+        // 夜间禁飞：超过截止时间不再下发新航线，剩余航线挂起，避免无人值守夜航
+        if (sequenceService.pastDailyDeadline(java.time.LocalDateTime.now())) {
+            holdRemaining(plan);
             return;
         }
         int threshold = sequenceService.batteryThreshold(plan);
@@ -124,6 +133,16 @@ public class PlanWaylineAdvanceService {
     }
 
     /**
+     * 只挂起后续航线，不干预正在执行的那一条：已起飞的航线继续飞完，之后不再下发新航线。
+     * 用于夜间截止和用户手动终止。
+     */
+    public void holdRemaining(PubWaylineJobPlanDfEntity plan) {
+        String planId = plan.getPlanId();
+        int held = sequenceService.holdRemaining(planId);
+        log.warn("多航线已挂起剩余航线: planId={}, 挂起数={}", planId, held);
+    }
+
+    /**
      * 计划内全部航线结束后，生成本次执行的 Excel 汇总报告，
      * 与普通计划任务“下载报告”使用同一套模板，区别只是把多条航线的图片汇总进一份。
      * 已存在时直接复用，不重复生成。
@@ -138,12 +157,51 @@ public class PlanWaylineAdvanceService {
             return;
         }
         try {
-            selectionXlsReportService.generateForJobs(jobs, jobs.get(0).getUsername(),
-                    selectionXlsReportService.runReportPath(runId));
-            log.info("多航线本次执行汇总报告已生成: planId={}, runId={}, 作业数={}", planId, runId, jobs.size());
+            // 与手动点击“生成完整报告”走同一套后台生成任务，避免阻塞计划结束回调
+            planRunReportTaskService.submit(runId);
+            log.info("多航线本次执行汇总报告已提交生成: planId={}, runId={}, 作业数={}", planId, runId, jobs.size());
         } catch (Exception e) {
             // 生成失败不影响计划结束状态，用户可在任务列表手动重新生成
-            log.error("多航线汇总报告生成失败: planId={}, runId={}", planId, runId, e);
+            log.error("多航线汇总报告提交生成失败: planId={}, runId={}", planId, runId, e);
         }
+    }
+
+    /**
+     * 用户终止多航线：正在执行的航线继续飞完，后续航线挂起不再下发。
+     */
+    public HttpResultResponse terminate(String planId) {
+        if (planId == null || planId.isEmpty()) {
+            return HttpResultResponse.error("缺少计划标识");
+        }
+        PubWaylineJobPlanDfEntity plan = sequenceService.plan(planId);
+        if (plan == null) {
+            return HttpResultResponse.error("计划不存在");
+        }
+        holdRemaining(plan);
+        return HttpResultResponse.success("已终止，当前航线飞完后不再执行后续航线");
+    }
+
+    /**
+     * 用户恢复多航线：挂起的航线放回调度链，电量达标后继续下发。
+     * 若已超过当天截止时间，仍然挂起，避免恢复后在夜间飞行。
+     */
+    public HttpResultResponse resume(String planId) {
+        if (planId == null || planId.isEmpty()) {
+            return HttpResultResponse.error("缺少计划标识");
+        }
+        if (sequenceService.pastDailyDeadline(java.time.LocalDateTime.now())) {
+            return HttpResultResponse.error("已超过每日执行截止时间，今日不可恢复多航线任务");
+        }
+        int resumed = sequenceService.resumeHeld(planId);
+        if (resumed == 0) {
+            return HttpResultResponse.error("没有可恢复的航线");
+        }
+        log.info("多航线已恢复: planId={}, 恢复航线数={}", planId, resumed);
+        // 立即尝试一次下发，电量不达标时由定时轮询继续等待
+        PubWaylineJobPlanDfEntity plan = sequenceService.plan(planId);
+        if (plan != null) {
+            tryAdvance(plan);
+        }
+        return HttpResultResponse.success("已恢复，将按电量继续执行");
     }
 }

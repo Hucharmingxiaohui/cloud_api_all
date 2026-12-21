@@ -390,7 +390,8 @@ public class UavReportController {
      * 多航线计划“本次执行”的汇总报告。
      * 与普通计划任务的“下载报告”一致，使用同一套 Excel 采集模板；
      * 区别只是把本次多条航线的图片汇总进同一份报告。
-     * 同一批次（runId）只生成一次，已存在则直接复用。
+     * 生成耗时较长（逐张写图、红外逐张测温），因此受理后立即返回，前端通过状态接口确认结果。
+     * 执行过程中随时可生成：只要本次执行还没结束，就按当前已飞航线的图片重新汇总。
      * @param jsonObject 需包含 runId
      */
     @PostMapping("/createPlanRunReport")
@@ -399,31 +400,50 @@ public class UavReportController {
         if (runId == null || runId.isEmpty()) {
             return Result.warn("缺少执行批次标识");
         }
-        Path output = collectionXlsReportService.runReportPath(runId);
-        if (Files.isRegularFile(output)) {
-            return Result.success("报告已生成");
-        }
         List<WaylineJobEntity> jobs = planWaylineSequenceService.runJobs(runId);
         if (jobs.isEmpty()) {
             return Result.warn("本次执行没有可汇总的作业");
         }
         try {
-            String operator = jobs.get(0).getUsername();
-            Path path = collectionXlsReportService.generateForJobs(jobs, operator, output);
-            java.util.Map<String, String> metadata = new java.util.HashMap<>();
-            metadata.put("filename", path.getFileName().toString());
-            metadata.put("contentType", "application/vnd.ms-excel");
-            return Result.success(metadata);
+            if (!planRunReportTaskService.submit(runId)) {
+                return Result.warn("报告正在生成，请稍后再试");
+            }
+            return Result.success("已开始生成报告");
         } catch (IllegalArgumentException e) {
             return Result.warn(e.getMessage());
         }
     }
 
     /**
+     * 查询本次执行汇总报告的生成状态。
+     * status: GENERATING 生成中 / SUCCESS 可下载 / FAILED 失败 / 空串 尚未生成
+     * @param runId 执行批次标识
+     */
+    @GetMapping("/planRunReportStatus")
+    public Result planRunReportStatus(@RequestParam String runId) {
+        if (runId == null || runId.isEmpty()) {
+            return Result.warn("缺少执行批次标识");
+        }
+        java.util.Map<String, String> data = new java.util.HashMap<>();
+        data.put("status", planRunReportTaskService.statusOf(runId));
+        data.put("message", planRunReportTaskService.messageOf(runId));
+        return Result.success(data);
+    }
+
+    /**
      * 下载某次执行批次的汇总报告（Excel）。
      */
     @GetMapping("/downloadPlanRunReport")
-    public ResponseEntity<Resource> downloadPlanRunReport(@RequestParam String runId) throws Exception {
+    public ResponseEntity<?> downloadPlanRunReport(@RequestParam String runId) throws Exception {
+        // 报告文件可能正在写入，统一以状态为准，避免下载到写了一半的文件
+        if (!planRunReportTaskService.reportReady(runId)) {
+            // 业务拒绝用 200 + JSON，前端拦截器可直接展示提示，不产生协议层报错
+            boolean generating = com.dji.sample.df.uavCommonHandleDf.service.impl.PlanRunReportTaskService
+                    .STATUS_GENERATING.equals(planRunReportTaskService.statusOf(runId));
+            return ResponseEntity.ok(generating
+                    ? com.df.framework.vo.Result.warn("报告正在生成中，请稍候再下载")
+                    : com.df.framework.vo.Result.warn("报告尚未生成，请先点击生成完整报告"));
+        }
         Path path = collectionXlsReportService.runReportPath(runId).normalize();
         File file = path.toFile();
         if (!file.isFile()) {
@@ -462,6 +482,9 @@ public class UavReportController {
 
     @Autowired
     private com.dji.sample.df.uavCommonHandleDf.service.impl.CollectionXlsReportService collectionXlsReportService;
+
+    @Autowired
+    private com.dji.sample.df.uavCommonHandleDf.service.impl.PlanRunReportTaskService planRunReportTaskService;
 
     private Result generateCollectionReport(WaylineJobEntity job, String operator) {
         try {

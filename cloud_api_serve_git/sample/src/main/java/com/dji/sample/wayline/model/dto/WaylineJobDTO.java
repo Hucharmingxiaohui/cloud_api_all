@@ -89,4 +89,12 @@ public class WaylineJobDTO {
     /** 本次执行批次ID，用于查看“本次执行”的完整报告；单航线任务为 null */
     @JsonProperty("plan_run_id")
     private String planRunId;
+
+    /** 计划ID，多航线终止/恢复用 */
+    @JsonProperty("plan_id")
+    private String planId;
+
+    /** 多航线是否处于用户终止后的挂起状态，true 时按钮显示“恢复任务” */
+    @JsonProperty("plan_held")
+    private Boolean planHeld;
 }

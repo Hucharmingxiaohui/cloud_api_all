@@ -129,6 +129,13 @@ export async function createPlanRunReportApi (runId: string): Promise<IWorkspace
   return result.data
 }
 
+// 多航线计划：查询完整报告生成状态，GENERATING / SUCCESS / FAILED，空串表示尚未生成
+export async function getPlanRunReportStatusApi (runId: string): Promise<IWorkspaceResponse<any>> {
+  const url = `${HTTP_PREFIX_TWO}/planRunReportStatus?runId=${encodeURIComponent(runId)}`
+  const result = await request.get(url)
+  return result.data
+}
+
 // 多航线计划：下载本次执行批次的完整报告
 export const downloadPlanRunReportApi = async function (runId: string): Promise<any> {
   const url = `${HTTP_PREFIX_TWO}/downloadPlanRunReport?runId=${encodeURIComponent(runId)}`

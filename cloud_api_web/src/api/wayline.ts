@@ -302,6 +302,20 @@ export const DistributeFlyPlan = async function (data: FlightTestPlan): Promise<
   return result.data
 }
 
+// 多航线计划：终止，停止当前航线并挂起后续航线
+export const terminateMultiWaylineApi = async function (planId: string): Promise<IWorkspaceResponse<any>> {
+  const url = `${HTTP_PREFIX3}/waylinePlan/terminateMultiWayline`
+  const result = await request.post(url, { plan_id: planId })
+  return result.data
+}
+
+// 多航线计划：恢复，把挂起的航线放回调度链
+export const resumeMultiWaylineApi = async function (planId: string): Promise<IWorkspaceResponse<any>> {
+  const url = `${HTTP_PREFIX3}/waylinePlan/resumeMultiWayline`
+  const result = await request.post(url, { plan_id: planId })
+  return result.data
+}
+
 // 查询航线计划
 export const getFlyWaylinePlan = async function (data: any): Promise<IWorkspaceResponse<any>> {
   const params = new URLSearchParams()
@@ -385,6 +399,8 @@ export interface Task {
   plan_step_seq?: number // 多航线计划内的执行序号，从 1 开始
   plan_step_total?: number // 多航线计划内的航线总数
   plan_run_id?: string // 本次执行批次ID，用于查看完整报告
+  plan_id?: string // 所属计划ID，多航线终止/恢复用
+  plan_held?: boolean // 多航线已被用户终止，后续航线挂起中
 }
 
 // 获取飞行任务

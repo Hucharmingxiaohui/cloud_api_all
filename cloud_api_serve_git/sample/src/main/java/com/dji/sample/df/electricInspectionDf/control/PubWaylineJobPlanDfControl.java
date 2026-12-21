@@ -107,6 +107,29 @@ public class PubWaylineJobPlanDfControl {
         //计划变成任务,更新计划状态
         return pubWaylineJobPlanDfService.cancelPlan(customClaim,waylineJobEntity);
     }
+
+    /**
+     * 终止多航线计划的后续执行：停止当前航线，剩余航线挂起不再下发。
+     * @param body 需包含 plan_id
+     */
+    @PostMapping("/terminateMultiWayline")
+    HttpResultResponse terminateMultiWayline(@RequestBody java.util.Map<String, String> body) {
+        String planId = body == null ? null : body.get("plan_id");
+        return planWaylineAdvanceService.terminate(planId);
+    }
+
+    /**
+     * 恢复多航线计划：把挂起的航线放回调度链，电量达标后继续下发。
+     * @param body 需包含 plan_id
+     */
+    @PostMapping("/resumeMultiWayline")
+    HttpResultResponse resumeMultiWayline(@RequestBody java.util.Map<String, String> body) {
+        String planId = body == null ? null : body.get("plan_id");
+        return planWaylineAdvanceService.resume(planId);
+    }
+
+    @Autowired
+    private com.dji.sample.df.electricInspectionDf.service.PlanWaylineAdvanceService planWaylineAdvanceService;
     //删除飞行计划
     @DeleteMapping("/deletePlanById")
     HttpResultResponse deletePlanById(@RequestParam Integer id){
