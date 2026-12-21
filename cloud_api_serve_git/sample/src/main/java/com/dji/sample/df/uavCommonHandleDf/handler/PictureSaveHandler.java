@@ -196,9 +196,6 @@ public class PictureSaveHandler {
     }
 
     public Map<String, String> syncOrdinaryImages(WaylineJobEntity job) throws IOException {
-        if (centerOrdinaryTasks.findJob(job.getJobId()) != null) {
-            throw new IllegalArgumentException("上级普通航线选中点位任务不支持全量图片同步");
-        }
         List<MediaFileEntity> media = iFileMapperDf.selectList(new LambdaQueryWrapper<MediaFileEntity>()
                 .eq(MediaFileEntity::getJobId, job.getJobId())
                 .eq(MediaFileEntity::getWorkspaceId, job.getWorkspaceId())

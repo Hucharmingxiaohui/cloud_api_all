@@ -60,12 +60,6 @@ public class PlanRunReportTaskService {
         if (STATUS_GENERATING.equals(current)) {
             return true;
         }
-        // 本次执行已结束且报告已存在时无需重新生成，直接标记成功供前端下载
-        if (!sequenceService.runStillRunning(runId)
-                && Files.isRegularFile(collectionXlsReportService.runReportPath(runId))) {
-            write(key, STATUS_SUCCESS, "报告已存在");
-            return true;
-        }
         write(key, STATUS_GENERATING, "正在生成报告");
         executor.submit(() -> generate(runId, key));
         return true;

@@ -290,6 +290,14 @@ public class PlanWaylineSequenceService {
         return running == null || running == 0;
     }
 
+    /** 是否已没有待执行或正在执行的步骤，即使仍有终止后挂起的步骤。 */
+    public boolean runnableStepsFinished(List<PlanWaylineStepEntity> steps) {
+        return !steps.isEmpty() && steps.stream().noneMatch(s ->
+                PlanWaylineStepEntity.WAITING.equals(s.getStatus())
+                        || PlanWaylineStepEntity.PENDING.equals(s.getStatus())
+                        || PlanWaylineStepEntity.IN_PROGRESS.equals(s.getStatus()));
+    }
+
     /**
      * 当前机场无人机电量是否已满足继续下一段的条件。
      * 机巢会给无人机充电，电量由机场上报后缓存在 Redis。

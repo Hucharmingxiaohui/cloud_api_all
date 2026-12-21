@@ -52,9 +52,10 @@ public class PlanWaylineAdvanceService {
         sequenceService.finishStep(step, success, reason);
         log.info("多航线计划推进: planId={}, seq={}, success={}, reason={}",
                 planId, step.getSeq(), success, reason);
-        if (sequenceService.isPlanFinished(planId)) {
+        List<PlanWaylineStepEntity> steps = sequenceService.steps(planId);
+        if (sequenceService.runnableStepsFinished(steps)) {
             log.info("多航线计划全部航线已结束: planId={}", planId);
-            generatePlanReport(planId, step.getRunId());
+            generatePlanReport(planId, currentRunId(steps));
             return;
         }
         // 本步结束后立即检查一次，电量已达标则无需等待下一轮轮询
@@ -145,7 +146,7 @@ public class PlanWaylineAdvanceService {
     /**
      * 计划内全部航线结束后，生成本次执行的 Excel 汇总报告，
      * 与普通计划任务“下载报告”使用同一套模板，区别只是把多条航线的图片汇总进一份。
-     * 已存在时直接复用，不重复生成。
+     * 每次按当前批次已绑定的作业重新生成，避免沿用中途生成的旧报告。
      */
     private void generatePlanReport(String planId, String runId) {
         if (runId == null || runId.isEmpty()) {
@@ -178,7 +179,19 @@ public class PlanWaylineAdvanceService {
             return HttpResultResponse.error("计划不存在");
         }
         holdRemaining(plan);
+        List<PlanWaylineStepEntity> steps = sequenceService.steps(planId);
+        boolean currentRunning = steps.stream()
+                .anyMatch(s -> PlanWaylineStepEntity.IN_PROGRESS.equals(s.getStatus()));
+        String currentRunId = currentRunId(steps);
+        if (!currentRunning && currentRunId != null) {
+            generatePlanReport(planId, currentRunId);
+        }
         return HttpResultResponse.success("已终止，当前航线飞完后不再执行后续航线");
+    }
+
+    private String currentRunId(List<PlanWaylineStepEntity> steps) {
+        return steps.stream().filter(s -> s.getRunId() != null && !s.getRunId().isEmpty())
+                .map(PlanWaylineStepEntity::getRunId).findFirst().orElse(null);
     }
 
     /**

@@ -343,7 +343,7 @@
                 confirm-button-text="确定"
                 cancel-button-text="取消"
                 icon-color="#E6A23C"
-                title="终止后当前航线立即停止，后续航线不再执行，确定终止吗？"
+                title="终止后后续航线不再执行，若当前仍有航线在执行，将在当前航线完成后结束本次执行。"
                 @confirm="onTerminateMultiWayline(scope.row)"
               >
                 <template #reference>
