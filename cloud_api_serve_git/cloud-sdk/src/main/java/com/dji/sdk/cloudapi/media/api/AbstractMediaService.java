@@ -41,6 +41,15 @@ public abstract class AbstractMediaService {
     }
 
     /**
+     * 媒体下载轨迹事件：机场上报一批待下载/待上传的媒体文件。
+     * 默认空实现并返回成功，避免事件被丢弃导致媒体上传链路的回复超时。
+     */
+    @ServiceActivator(inputChannel = ChannelName.INBOUND_EVENTS_MEDIA_DOWNLOAD_TRACK, outputChannel = ChannelName.OUTBOUND_EVENTS)
+    public TopicEventsResponse<MqttReply> mediaDownloadTrack(TopicEventsRequest<MediaDownloadTrack> request, MessageHeaders headers) {
+        return new TopicEventsResponse<MqttReply>().setData(MqttReply.success());
+    }
+
+    /**
      * Priority report of the media file uploading
      * @param request
      * @param headers

@@ -101,6 +101,8 @@ public class MediaServiceImplDf extends AbstractMediaService implements IMediaSe
 
     @Override
     public TopicRequestsResponse<MqttReply<StsCredentialsResponse>> storageConfigGet(TopicRequestsRequest<StorageConfigGet> request, MessageHeaders headers) {
+        log.info("[媒体上传-步骤5] 机场申请OSS上传凭证: gateway={}, method={}, bid={}",
+                request.getGateway(), request.getMethod(), request.getBid());
         return new TopicRequestsResponse<MqttReply<StsCredentialsResponse>>()
                 .setData(MqttReply.success(storageService.getSTSCredentials()));
     }
@@ -109,9 +111,20 @@ public class MediaServiceImplDf extends AbstractMediaService implements IMediaSe
     public TopicEventsResponse<MqttReply> fileUploadCallback(TopicEventsRequest<FileUploadCallback> request,
                                                              MessageHeaders headers) {
         FileUploadCallback callback = request.getData();
+        String fileName = callback == null || callback.getFile() == null ? null : callback.getFile().getName();
+        String objectKey = callback == null || callback.getFile() == null ? null : callback.getFile().getObjectKey();
+        String flightId = callback == null || callback.getFile() == null || callback.getFile().getExt() == null
+                ? null : callback.getFile().getExt().getFlightId();
+        if (callback == null || callback.getFile() == null || callback.getFile().getExt() == null) {
+            log.error("[媒体上传-步骤7] 文件上传回调内容不完整，无法处理: gateway={}, bid={}, tid={}, name={}, objectKey={}",
+                    request.getGateway(), request.getBid(), request.getTid(), fileName, objectKey);
+            return new TopicEventsResponse<MqttReply>().setData(MqttReply.success());
+        }
 
         if (MqttReply.CODE_SUCCESS != callback.getResult()) {
-            log.error("Media file upload failed!");
+            log.error("[媒体上传-步骤7] 机场侧文件上传失败: gateway={}, flightId={}, bid={}, tid={}, result={}, name={}, objectKey={}",
+                    request.getGateway(), flightId, request.getBid(), request.getTid(),
+                    callback.getResult(), fileName, objectKey);
             return null;
         }
 
@@ -122,22 +135,42 @@ public class MediaServiceImplDf extends AbstractMediaService implements IMediaSe
         // duplicate data
         if (Objects.nonNull(mediaFileCount) && request.getBid().equals(mediaFileCount.getBid())
                 && request.getTid().equals(mediaFileCount.getTid())) {
+            log.debug("[媒体上传-步骤7] 重复回调已忽略(同bid/tid): gateway={}, jobId={}, bid={}, tid={}",
+                    request.getGateway(), jobId, request.getBid(), request.getTid());
             return new TopicEventsResponse<MqttReply>().setData(MqttReply.success());
         }
         if (deviceOpt.isEmpty()) {
-            log.error("媒体回传时找不到机场设备，已跳过本次文件: gateway={}, jobId={}, bid={}",
-                    request.getGateway(), jobId, request.getBid());
+            log.error("[媒体上传-步骤7] 媒体回传时找不到机场设备，已跳过本次文件: gateway={}, jobId={}, bid={}, tid={}, name={}, objectKey={}",
+                    request.getGateway(), jobId, request.getBid(), request.getTid(), fileName, objectKey);
             return new TopicEventsResponse<MqttReply>().setData(MqttReply.success());
         }
 
         DeviceDTO device = deviceOpt.get();
         boolean isSave = parseMediaFile(callback, device);
         if (!isSave) {
-            log.error("Failed to save the file to the database, please check the data manually.");
+            log.error("[媒体上传-步骤8] 文件记录落库失败: gateway={}, workspaceId={}, jobId={}, bid={}, tid={}, name={}, objectKey={}",
+                    request.getGateway(), device.getWorkspaceId(), jobId, request.getBid(), request.getTid(),
+                    fileName, objectKey);
             return null;
         }
 
         notifyUploadedCount(mediaFileCount, request, jobId, device);
+        return new TopicEventsResponse<MqttReply>().setData(MqttReply.success());
+    }
+
+    @Override
+    public TopicEventsResponse<MqttReply> mediaDownloadTrack(TopicEventsRequest<MediaDownloadTrack> request,
+                                                             MessageHeaders headers) {
+        MediaDownloadTrack track = request.getData();
+        int count = track == null || track.getList() == null ? 0 : track.getList().size();
+        String jobId = null;
+        String firstFileName = null;
+        if (count > 0 && track.getList().get(0) != null && track.getList().get(0).getProperties() != null) {
+            jobId = track.getList().get(0).getProperties().getFlightId();
+            firstFileName = track.getList().get(0).getProperties().getName();
+        }
+        log.info("[媒体上传-步骤2] 收到媒体下载轨迹: gateway={}, bid={}, flightId={}, count={}, firstFile={}",
+                request.getGateway(), request.getBid(), jobId, count, firstFileName);
         return new TopicEventsResponse<MqttReply>().setData(MqttReply.success());
     }
 
@@ -166,7 +199,11 @@ public class MediaServiceImplDf extends AbstractMediaService implements IMediaSe
     public TopicEventsResponse<MqttReply> highestPriorityUploadFlightTaskMedia(
             TopicEventsRequest<HighestPriorityUploadFlightTaskMedia> request, MessageHeaders headers) {
         String jobId = request.getData().getFlightId();
+        log.info("[媒体上传-步骤4] 收到优先上传事件: gateway={}, jobId={}, bid={}",
+                request.getGateway(), jobId, request.getBid());
         if (!StringUtils.hasText(jobId)) {
+            log.warn("[媒体上传-步骤4] 优先上传事件缺少flightId，已忽略: gateway={}, bid={}",
+                    request.getGateway(), request.getBid());
             return null;
         }
 
@@ -174,9 +211,13 @@ public class MediaServiceImplDf extends AbstractMediaService implements IMediaSe
         if (Objects.nonNull(countDTO)) {
             if (jobId.equals(countDTO.getJobId())) {
                 mediaRedisService.setMediaHighestPriority(request.getGateway(), countDTO);
+                log.info("[媒体上传-步骤4] 优先上传任务已是当前优先任务: gateway={}, jobId={}",
+                        request.getGateway(), jobId);
                 return new TopicEventsResponse<MqttReply>().setData(MqttReply.success());
             }
             countDTO.setPreJobId(countDTO.getJobId());
+            log.info("[媒体上传-步骤4] 切换优先上传任务: gateway={}, previousJobId={}, jobId={}",
+                    request.getGateway(), countDTO.getPreJobId(), jobId);
         } else {
             countDTO = new MediaFileCountDTO();
         }
@@ -185,6 +226,8 @@ public class MediaServiceImplDf extends AbstractMediaService implements IMediaSe
 
         Optional<DeviceDTO> deviceOpt = deviceRedisService.getDeviceOnline(request.getGateway());
         if (deviceOpt.isEmpty()) {
+            log.warn("[媒体上传-步骤4] 优先上传任务设备不在线，无法通知前端: gateway={}, jobId={}",
+                    request.getGateway(), jobId);
             return null;
         }
 
@@ -211,14 +254,23 @@ public class MediaServiceImplDf extends AbstractMediaService implements IMediaSe
     private void notifyUploadedCount(MediaFileCountDTO mediaFileCount, TopicEventsRequest<FileUploadCallback> request, String jobId, DeviceDTO dock) {
         // Do not notify when files that do not belong to the route are uploaded.
         if (Objects.isNull(mediaFileCount)) {
+            log.info("[媒体上传-步骤8] 无媒体计数缓存，跳过前端通知: gateway={}, jobId={}",
+                    request.getGateway(), jobId);
             return;
         }
         mediaFileCount.setBid(request.getBid());
         mediaFileCount.setTid(request.getTid());
         mediaFileCount.setUploadedCount(fileMapper.countUploadedFiles(dock.getWorkspaceId(), jobId));
+        log.info("[媒体上传] gateway={}, jobId={}, file={}, uploaded={}/{}",
+                request.getGateway(), jobId,
+                request.getData() == null || request.getData().getFile() == null ? null : request.getData().getFile().getName(),
+                mediaFileCount.getUploadedCount(), mediaFileCount.getMediaCount());
 
         // After all the files of the job are uploaded, delete the media file key.
         if (mediaFileCount.getUploadedCount() >= mediaFileCount.getMediaCount()) {
+            log.info("[媒体上传-步骤8] 媒体已全部上传，清理计数与优先标记: gateway={}, jobId={}, uploaded={}, total={}",
+                    request.getGateway(), jobId,
+                    mediaFileCount.getUploadedCount(), mediaFileCount.getMediaCount());
             mediaRedisService.delMediaCount(request.getGateway(), jobId);
 
             // After uploading, delete the key with the highest priority.

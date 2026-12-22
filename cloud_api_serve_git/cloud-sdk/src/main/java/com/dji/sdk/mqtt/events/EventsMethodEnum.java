@@ -13,6 +13,7 @@ import com.dji.sdk.cloudapi.log.FileUploadProgress;
 import com.dji.sdk.cloudapi.map.OfflineMapSyncProgress;
 import com.dji.sdk.cloudapi.media.FileUploadCallback;
 import com.dji.sdk.cloudapi.media.HighestPriorityUploadFlightTaskMedia;
+import com.dji.sdk.cloudapi.media.MediaDownloadTrack;
 import com.dji.sdk.cloudapi.wayline.*;
 import com.dji.sdk.mqtt.ChannelName;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -36,6 +37,8 @@ public enum EventsMethodEnum {
     DEVICE_EXIT_HOMING_NOTIFY("device_exit_homing_notify", ChannelName.INBOUND_EVENTS_DEVICE_EXIT_HOMING_NOTIFY, new TypeReference<DeviceExitHomingNotify>() {}),
 
     FILE_UPLOAD_CALLBACK("file_upload_callback", ChannelName.INBOUND_EVENTS_FILE_UPLOAD_CALLBACK, new TypeReference<FileUploadCallback>() {}),
+
+    MEDIA_DOWNLOAD_TRACK("media_download_track", ChannelName.INBOUND_EVENTS_MEDIA_DOWNLOAD_TRACK, new TypeReference<MediaDownloadTrack>() {}),
 
     HMS("hms", ChannelName.INBOUND_EVENTS_HMS, new TypeReference<Hms>() {}),
 

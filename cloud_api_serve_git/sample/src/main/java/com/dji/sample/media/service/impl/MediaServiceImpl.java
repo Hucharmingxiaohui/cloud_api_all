@@ -121,9 +121,20 @@ public class MediaServiceImpl extends AbstractMediaService implements IMediaServ
     @Override
     public TopicEventsResponse<MqttReply> fileUploadCallback(TopicEventsRequest<FileUploadCallback> request, MessageHeaders headers) {
         FileUploadCallback callback = request.getData();
+        String fileName = callback == null || callback.getFile() == null ? null : callback.getFile().getName();
+        String objectKey = callback == null || callback.getFile() == null ? null : callback.getFile().getObjectKey();
+        String flightId = callback == null || callback.getFile() == null || callback.getFile().getExt() == null
+                ? null : callback.getFile().getExt().getFlightId();
+        if (callback == null || callback.getFile() == null || callback.getFile().getExt() == null) {
+            log.error("[媒体上传-步骤7] 文件上传回调内容不完整，无法处理: gateway={}, bid={}, tid={}, name={}, objectKey={}",
+                    request.getGateway(), request.getBid(), request.getTid(), fileName, objectKey);
+            return new TopicEventsResponse<MqttReply>().setData(MqttReply.success());
+        }
 
         if (MqttReply.CODE_SUCCESS != callback.getResult()) {
-            log.error("Media file upload failed!");
+            log.error("[媒体上传-步骤7] 机场侧文件上传失败: gateway={}, flightId={}, bid={}, tid={}, result={}, name={}, objectKey={}",
+                    request.getGateway(), flightId, request.getBid(), request.getTid(),
+                    callback.getResult(), fileName, objectKey);
             return null;
         }
 
@@ -134,18 +145,22 @@ public class MediaServiceImpl extends AbstractMediaService implements IMediaServ
         // duplicate data
         if (Objects.nonNull(mediaFileCount) && request.getBid().equals(mediaFileCount.getBid())
                 && request.getTid().equals(mediaFileCount.getTid())) {
+            log.debug("[媒体上传-步骤7] 重复回调已忽略(同bid/tid): gateway={}, jobId={}, bid={}, tid={}",
+                    request.getGateway(), jobId, request.getBid(), request.getTid());
             return new TopicEventsResponse<MqttReply>().setData(MqttReply.success());
         }
         if (deviceOpt.isEmpty()) {
-            log.error("媒体回传时找不到机场设备，已跳过本次文件: gateway={}, jobId={}, bid={}",
-                    request.getGateway(), jobId, request.getBid());
+            log.error("[媒体上传-步骤7] 媒体回传时找不到机场设备，已跳过本次文件: gateway={}, jobId={}, bid={}, tid={}, name={}, objectKey={}",
+                    request.getGateway(), jobId, request.getBid(), request.getTid(), fileName, objectKey);
             return new TopicEventsResponse<MqttReply>().setData(MqttReply.success());
         }
 
         DeviceDTO device = deviceOpt.get();
         boolean isSave = parseMediaFile(callback, device);
         if (!isSave) {
-            log.error("Failed to save the file to the database, please check the data manually.");
+            log.error("[媒体上传-步骤8] 文件记录落库失败: gateway={}, workspaceId={}, jobId={}, bid={}, tid={}, name={}, objectKey={}",
+                    request.getGateway(), device.getWorkspaceId(), jobId, request.getBid(), request.getTid(),
+                    fileName, objectKey);
             return null;
         }
 
@@ -223,11 +238,17 @@ public class MediaServiceImpl extends AbstractMediaService implements IMediaServ
     private void notifyUploadedCount(MediaFileCountDTO mediaFileCount, TopicEventsRequest<FileUploadCallback> request, String jobId, DeviceDTO dock) {
         // Do not notify when files that do not belong to the route are uploaded.
         if (Objects.isNull(mediaFileCount)) {
+            log.info("[媒体上传-步骤8] 无媒体计数缓存，跳过前端通知: gateway={}, jobId={}",
+                    request.getGateway(), jobId);
             return;
         }
         mediaFileCount.setBid(request.getBid());
         mediaFileCount.setTid(request.getTid());
         mediaFileCount.setUploadedCount(fileMapper.countUploadedFiles(dock.getWorkspaceId(), jobId));
+        log.info("[媒体上传] gateway={}, jobId={}, file={}, uploaded={}/{}",
+                request.getGateway(), jobId,
+                request.getData() == null || request.getData().getFile() == null ? null : request.getData().getFile().getName(),
+                mediaFileCount.getUploadedCount(), mediaFileCount.getMediaCount());
 
 //      如果是不停机巡检任务，已上传图片要加上
         int videoPointNum=0;
@@ -246,6 +267,9 @@ public class MediaServiceImpl extends AbstractMediaService implements IMediaServ
 
         // After all the files of the job are uploaded, delete the media file key.
         if (mediaFileCount.getUploadedCount()+videoPointNum >= mediaFileCount.getMediaCount()) {
+            log.info("[媒体上传-步骤8] 媒体已全部上传，清理计数与优先标记: gateway={}, jobId={}, uploaded={}, total={}",
+                    request.getGateway(), jobId,
+                    mediaFileCount.getUploadedCount(), mediaFileCount.getMediaCount());
             mediaRedisService.delMediaCount(request.getGateway(), jobId);
 
             // After uploading, delete the key with the highest priority.

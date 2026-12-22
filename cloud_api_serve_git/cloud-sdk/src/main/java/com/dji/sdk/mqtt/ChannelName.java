@@ -162,6 +162,8 @@ public class ChannelName {
 
     public static final String INBOUND_EVENTS_CAMERA_PHOTO_TAKE_PROGRESS = "inboundEventsCameraPhotoTakeProgress";
 
+    public static final String INBOUND_EVENTS_MEDIA_DOWNLOAD_TRACK = "inboundEventsMediaDownloadTrack";
+
 
     // property
     public static final String INBOUND_PROPERTY_SET_REPLY = "inboundPropertySetReply";

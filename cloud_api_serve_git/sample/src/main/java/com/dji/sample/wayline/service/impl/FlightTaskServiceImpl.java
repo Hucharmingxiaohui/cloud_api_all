@@ -743,14 +743,19 @@ public class FlightTaskServiceImpl extends AbstractWaylineService implements IFl
         String dockSn = jobOpt.get().getDockSn();
         String key = RedisConst.MEDIA_HIGHEST_PRIORITY_PREFIX + dockSn;
         if (RedisOpsUtils.checkExist(key) && jobId.equals(((MediaFileCountDTO) RedisOpsUtils.get(key)).getJobId())) {
+            log.info("[媒体上传-步骤4] 优先上传任务已是当前优先任务，跳过下发: dockSn={}, jobId={}", dockSn, jobId);
             return;
         }
 
+        log.info("[媒体上传-步骤4] 下发优先上传任务: dockSn={}, jobId={}, workspaceId={}", dockSn, jobId, workspaceId);
         TopicServicesResponse<ServicesReplyData> reply = abstractMediaService.uploadFlighttaskMediaPrioritize(
                 SDKManager.getDeviceSDK(dockSn), new UploadFlighttaskMediaPrioritize().setFlightId(jobId));
         if (!reply.getData().getResult().isSuccess()) {
+            log.warn("[媒体上传-步骤4] 优先上传任务下发失败: dockSn={}, jobId={}, reply={}",
+                    dockSn, jobId, reply.getData().getResult());
             throw new RuntimeException("Failed to set media job upload priority. Error: " + reply.getData().getResult());
         }
+        log.info("[媒体上传-步骤4] 优先上传任务下发成功: dockSn={}, jobId={}", dockSn, jobId);
     }
 
     @Override

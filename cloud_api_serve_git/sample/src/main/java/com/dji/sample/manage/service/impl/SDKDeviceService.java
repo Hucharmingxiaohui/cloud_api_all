@@ -100,6 +100,8 @@ public class SDKDeviceService extends AbstractDeviceService {
 
         if (deviceOpt.isPresent() && gatewayOpt.isPresent()) {
             deviceOnlineAgain(deviceOpt.get().getWorkspaceId(), request.getFrom(), deviceSn);
+            log.info("[媒体上传-步骤3] 设备重复上线，重新上线处理: dockSn={}, droneSn={}",
+                    request.getFrom(), deviceSn);
             return new TopicStatusResponse<MqttReply>().setData(MqttReply.success());
         }
 
@@ -130,6 +132,8 @@ public class SDKDeviceService extends AbstractDeviceService {
         deviceService.subDeviceOnlineSubscribeTopic(gatewayManager);
         deviceService.pushDeviceOnlineTopo(gateway.getWorkspaceId(), gateway.getDeviceSn(), subDevice.getDeviceSn());
 
+        log.info("[媒体上传-步骤3] 设备上线成功: dockSn={}, droneSn={}, workspaceId={}",
+                gateway.getDeviceSn(), subDevice.getDeviceSn(), gateway.getWorkspaceId());
         log.debug("{} online.", subDevice.getDeviceSn());
         return new TopicStatusResponse<MqttReply>().setData(MqttReply.success());
     }

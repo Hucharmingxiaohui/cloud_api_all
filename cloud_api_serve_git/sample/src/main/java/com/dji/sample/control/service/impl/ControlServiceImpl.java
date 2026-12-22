@@ -243,6 +243,13 @@ public class ControlServiceImpl implements IControlService {
 
     @Override
     public HttpResultResponse payloadCommands(PayloadCommandsParam param) throws Exception {
+        boolean photoTake = param.getCmd() != null
+                && "camera_photo_take".equals(param.getCmd().getMethod());
+        if (photoTake) {
+            log.info("[媒体上传-步骤1] 下发拍照指令: dockSn={}, payloadIndex={}, method={}",
+                    param.getSn(), param.getData() == null ? null : param.getData().getPayloadIndex(),
+                    param.getCmd().getMethod());
+        }
         param.getCmd().getClazz()
                 .getDeclaredConstructor(DronePayloadParam.class)
                 .newInstance(param.getData())
@@ -254,6 +261,10 @@ public class ControlServiceImpl implements IControlService {
                 mapper.convertValue(param.getData(), param.getCmd().getCmd().getClazz()));
 
         ServicesReplyData serviceReply = response.getData();
+        if (photoTake) {
+            log.info("[媒体上传-步骤1] 拍照指令应答: dockSn={}, success={}, reply={}",
+                    param.getSn(), serviceReply.getResult().isSuccess(), serviceReply.getResult());
+        }
         return serviceReply.getResult().isSuccess() ?
                 HttpResultResponse.success()
                 : HttpResultResponse.error(serviceReply.getResult());
