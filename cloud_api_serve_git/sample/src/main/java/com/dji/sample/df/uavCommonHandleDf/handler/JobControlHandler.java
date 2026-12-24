@@ -110,6 +110,7 @@ public class JobControlHandler {
 
     private static class UploadStallInfo {
         int lastUploadedCount;
+        int lastTotalCount;
         long lastChangeTime;
     }
 
@@ -125,12 +126,16 @@ public class JobControlHandler {
 
     // 任务完成后按实际上传数做统一稳定等待，防止 media_count 被边上传边回填时 uploaded==total 提前触发分析
     private final Map<String, UploadStallInfo> completedUploadStableMap = new ConcurrentHashMap<>();
+    private final UploadStabilityTracker centerOrdinaryUploadStability = new UploadStabilityTracker();
 
     @Value("${media.upload.over-total-stable-seconds:60}")
     private long overUploadStableSeconds;
 
     @Value("${media.upload.zero-total-wait-seconds:300}")
     private long zeroTotalWaitSeconds;
+
+    @Value("${media.upload.center-ordinary-stable-seconds:60}")
+    private long centerOrdinaryStableSeconds = 60;
 
     @Value("${normalStation.stationCode}")
     private String normalStationCode;
@@ -348,9 +353,13 @@ public class JobControlHandler {
         if (Integer.valueOf(3).equals(status)) {
             int uploaded = normalizeUploadCount(dto.getUploadedCount());
             int total = normalizeUploadCount(dto.getMediaCount());
+            if (total == 0 && centerOrdinaryUploadComplete(monitoringKey, uploaded, total)) {
+                centerOrdinaryMedia.complete(task, job);
+                clearMonitoringState(monitoringKey);
+                return;
+            }
             if (total == 0 && waitForZeroTotalTimeout(monitoringKey)) return;
-            if (uploaded < total) return;
-            if (!isCompletedUploadStable(monitoringKey, uploaded, total)) return;
+            if (!centerOrdinaryUploadComplete(monitoringKey, uploaded, total)) return;
             centerOrdinaryMedia.complete(task, job);
             clearMonitoringState(monitoringKey);
         } else if (Integer.valueOf(-1).equals(status) || Integer.valueOf(4).equals(status)
@@ -380,12 +389,25 @@ public class JobControlHandler {
         return false;
     }
 
+    private boolean centerOrdinaryUploadComplete(String taskCode, int uploaded, int total) {
+        if (uploaded == 0) return false;
+        if (centerOrdinaryStableSeconds <= 0) {
+            centerOrdinaryStableSeconds = 60;
+            log.warn("上级普通任务上传稳定窗口未配置为正值，使用默认值60秒");
+        }
+        boolean stable = centerOrdinaryUploadStability.isStable(taskCode, uploaded, total,
+                centerOrdinaryStableSeconds, System.currentTimeMillis(), "上级普通任务",
+                uploaded > total ? "监控结束后总数" : "总数");
+        return stable;
+    }
+
     private boolean isCompletedUploadStable(String taskCode, int uploaded, int total) {
         long now = System.currentTimeMillis();
         UploadStallInfo info = completedUploadStableMap.get(taskCode);
-        if (info == null || info.lastUploadedCount != uploaded) {
+        if (info == null || info.lastUploadedCount != uploaded || info.lastTotalCount != total) {
             UploadStallInfo latest = new UploadStallInfo();
             latest.lastUploadedCount = uploaded;
+            latest.lastTotalCount = total;
             latest.lastChangeTime = now;
             completedUploadStableMap.put(taskCode, latest);
             log.info("任务完成后等待媒体上传稳定: taskCode={}，uploaded={}，total={}，需稳定{}秒",
@@ -403,11 +425,39 @@ public class JobControlHandler {
         return true;
     }
 
+    static final class UploadStabilityTracker {
+        private final Map<String, UploadStallInfo> entries = new ConcurrentHashMap<>();
+
+        boolean isStable(String taskCode, int uploaded, int total, long thresholdSeconds, long now,
+                String phase, String totalLabel) {
+            boolean[] changed = {false};
+            UploadStallInfo info = entries.compute(taskCode, (key, current) -> {
+                if (current != null && current.lastUploadedCount == uploaded && current.lastTotalCount == total)
+                    return current;
+                changed[0] = true;
+                UploadStallInfo latest = new UploadStallInfo();
+                latest.lastUploadedCount = uploaded;
+                latest.lastTotalCount = total;
+                latest.lastChangeTime = now;
+                return latest;
+            });
+            long stableMillis = now - info.lastChangeTime;
+            if (changed[0] || stableMillis < thresholdSeconds * 1000L) {
+                log.info("{}媒体上传{}稳定: taskCode={}，uploaded={}，{}={}，已稳定{}秒/{}秒", phase,
+                        changed[0] ? "尚未" : "等待", taskCode, uploaded, totalLabel, total,
+                        stableMillis / 1000L, thresholdSeconds);
+                return false;
+            }
+            return true;
+        }
+    }
+
     private void clearMonitoringState(String taskCode) {
         monitoringTasks.remove(taskCode);
         uploadStallMap.remove(taskCode);
         zeroTotalFirstSeen.remove(taskCode);
         completedUploadStableMap.remove(taskCode);
+        centerOrdinaryUploadStability.entries.remove(taskCode);
     }
 
 

@@ -75,9 +75,13 @@ public class CenterOrdinaryMediaService {
             Set<String> missing = new LinkedHashSet<>(requested);
             missing.removeAll(reportedCodes);
             String counts="选中点位已上送 "+reportedCodes.size()+"/"+requested.size();
+            if (reportedCodes.isEmpty()) {
+                throw new IllegalStateException("没有已上报的选中点位，拒绝按部分完成收尾");
+            }
             if (!missing.isEmpty()) {
-                tasks.finish(task.getId(), "REPORTING", "INCOMPLETE", bounded(counts+"；未上送编码="
-                        +bounded(JSON.toJSONString(missing),350)+"；未生成虚假结果"+matchSummary,1000));
+                tasks.finish(task.getId(), "REPORTING", "COMPLETED", bounded(counts+"；媒体上传稳定后按已确认点位完成；缺失"
+                        +missing.size()+"个点位，未上送编码="+bounded(JSON.toJSONString(missing),350)
+                        +"；未生成虚假结果"+matchSummary,1000));
             } else {
                 tasks.finish(task.getId(), "REPORTING", "COMPLETED", bounded(counts+"；普通采集完成，未执行AI分析"+matchSummary,1000));
             }
