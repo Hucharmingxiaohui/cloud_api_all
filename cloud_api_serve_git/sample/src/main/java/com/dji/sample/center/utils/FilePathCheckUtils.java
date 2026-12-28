@@ -81,7 +81,7 @@ public class FilePathCheckUtils {
             case '`':
                 return '`';
         }
-        if (isChineseChar(ch)) {
+        if (isChineseChar(ch) || Character.UnicodeBlock.of(ch) == Character.UnicodeBlock.NUMBER_FORMS) {
             return ch;
         }
         log.error("[FilePathCheckUtils]文件路径存在和合规的字符，请检查文件路径字符串");

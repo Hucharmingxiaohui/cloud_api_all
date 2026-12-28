@@ -128,14 +128,14 @@ public class JobControlHandler {
     private final Map<String, UploadStallInfo> completedUploadStableMap = new ConcurrentHashMap<>();
     private final UploadStabilityTracker centerOrdinaryUploadStability = new UploadStabilityTracker();
 
-    @Value("${media.upload.over-total-stable-seconds:60}")
+    @Value("${media.upload.over-total-stable-seconds:30}")
     private long overUploadStableSeconds;
 
     @Value("${media.upload.zero-total-wait-seconds:300}")
     private long zeroTotalWaitSeconds;
 
-    @Value("${media.upload.center-ordinary-stable-seconds:60}")
-    private long centerOrdinaryStableSeconds = 60;
+    @Value("${media.upload.center-ordinary-stable-seconds:30}")
+    private long centerOrdinaryStableSeconds = 30;
 
     @Value("${normalStation.stationCode}")
     private String normalStationCode;
@@ -392,8 +392,8 @@ public class JobControlHandler {
     private boolean centerOrdinaryUploadComplete(String taskCode, int uploaded, int total) {
         if (uploaded == 0) return false;
         if (centerOrdinaryStableSeconds <= 0) {
-            centerOrdinaryStableSeconds = 60;
-            log.warn("上级普通任务上传稳定窗口未配置为正值，使用默认值60秒");
+            centerOrdinaryStableSeconds = 30;
+            log.warn("上级普通任务上传稳定窗口未配置为正值，使用默认值30秒");
         }
         boolean stable = centerOrdinaryUploadStability.isStable(taskCode, uploaded, total,
                 centerOrdinaryStableSeconds, System.currentTimeMillis(), "上级普通任务",

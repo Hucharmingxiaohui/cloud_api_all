@@ -19,10 +19,11 @@ public class CenterOrdinaryMediaService {
     private final IFileMapperDf files;
     private final CenterOrdinaryMediaTransport transport;
     private final com.dji.sample.df.uavCommonHandleDf.handler.PictureSaveHandler pictures;
+    private final CenterOrdinaryStatusSender statusSender;
 
     public CenterOrdinaryMediaService(CenterOrdinaryTaskMapper tasks, IFileMapperDf files, CenterOrdinaryMediaTransport transport,
-            com.dji.sample.df.uavCommonHandleDf.handler.PictureSaveHandler pictures) {
-        this.tasks=tasks; this.files=files; this.transport=transport; this.pictures=pictures;
+            com.dji.sample.df.uavCommonHandleDf.handler.PictureSaveHandler pictures, CenterOrdinaryStatusSender statusSender) {
+        this.tasks=tasks; this.files=files; this.transport=transport; this.pictures=pictures; this.statusSender=statusSender;
     }
 
     public void complete(CenterOrdinaryTaskEntity task, WaylineJobEntity job) throws Exception {
@@ -36,6 +37,7 @@ public class CenterOrdinaryMediaService {
             List<UniPoint> points = new ArrayList<>();
             List<UniPoint> routePoints=CenterOrdinarySelection.routePoints(task.getPointSnapshot(),task.getSubCode(),task.getRouteId());
             List<String> requested = JSON.parseArray(task.getPointCodes(), String.class);
+            int total = requested == null ? 0 : requested.size();
             List<String> frozenCodes=JSON.parseObject(task.getPointSnapshot()).getJSONArray("selectedCodes").toJavaList(String.class);
             if (requested==null || !new HashSet<>(requested).equals(new HashSet<>(frozenCodes)))
                 throw new IllegalStateException("选中编码与冻结快照不一致");
@@ -60,6 +62,7 @@ public class CenterOrdinaryMediaService {
                 results.add(result); selected.add(file); points.add(point);
             }
             if (tasks.saveResults(task.getId(), JSON.toJSONString(results))!=1) throw new IllegalStateException("选中点位结果快照保存失败");
+            statusSender.reporting(task, 0, total);
             Set<String> reportedCodes = new HashSet<>();
             for (int i=0; i<selected.size(); i++) {
                 MediaFileEntity file = selected.get(i); UniPoint point = points.get(i);
@@ -71,6 +74,7 @@ public class CenterOrdinaryMediaService {
                 results.get(i).put("ftpPath", ftpPath); results.get(i).put("reported", true);
                 if (tasks.saveResults(task.getId(), JSON.toJSONString(results))!=1) throw new IllegalStateException("上报结果保存未确认");
                 reportedCodes.add(point.getPointCode());
+                statusSender.reporting(task, reportedCodes.size(), total);
             }
             Set<String> missing = new LinkedHashSet<>(requested);
             missing.removeAll(reportedCodes);
