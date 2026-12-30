@@ -104,6 +104,9 @@ export async function loadCloudRendererConfig () {
       acceptConfig(result, token)
     } catch (error) {
       cloudRendererConfigReady.value = false
+      platformConfig.value = null
+      loadedToken = ''
+      revision = 0
       cloudRendererConfigError.value = error instanceof Error ? error.message : '云渲染配置读取失败'
       throw error
     } finally { pendingLoad = null }

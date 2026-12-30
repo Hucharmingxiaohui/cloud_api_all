@@ -14,19 +14,29 @@ import cesium from 'vite-plugin-cesium'
 
 // https://vitejs.dev/config/
 export default ({ command, mode }: ConfigEnv): UserConfigExport => {
+  const localPreview = command === 'serve' && mode === 'production'
+  const localProduction = localPreview || (command === 'serve' && mode === 'production')
   const env = loadEnv(mode, path.resolve(__dirname, 'env'), 'DEV_MAP_')
-  const mapTarget = (env.DEV_MAP_TILE_TARGET || '').trim().replace(/\/+$/, '')
-  if (mapTarget && !/^https?:\/\//i.test(mapTarget)) {
+  const mapTarget = (!localPreview && env.DEV_MAP_TILE_TARGET) || ''
+  const tileTarget = mapTarget.trim().replace(/\/+$/, '')
+  if (tileTarget && !/^https?:\/\//i.test(tileTarget)) {
     throw new Error('DEV_MAP_TILE_TARGET 必须是 http:// 或 https:// 开头的地图服务地址')
   }
-  return defineConfig({
+  const mapProxy = {
+    '^/api/(?:map1/)?[0-9]+/[0-9]+/[0-9]+\\.png(?:\\?.*)?$': {
+      target: tileTarget || 'http://192.168.160.1:19922',
+      changeOrigin: true,
+      proxyTimeout: 10000,
+      ...(localPreview ? { cache: false } : {}),
+      rewrite: (path: string) => path.replace(/^\/api/, '')
+    }
+  }
+  const config = defineConfig({
     plugins: [
       {
-        // 配置远程地图服务后跳过本地缓存；未配置时保留原来的离线调试方式。
-        // 仅 dev server 生效，不改变生产部署。
         name: 'local-tile-cache-dev-api',
         configureServer (server) {
-          if (mapTarget) return
+          if (tileTarget) return
           const tileRoot = path.resolve(__dirname, 'map_xyz_9')
           server.middlewares.use((req, res, next) => {
             const match = /^\/api\/(\d{1,2})\/(\d+)\/(\d+)\.png$/.exec(req.url || '')
@@ -43,6 +53,43 @@ export default ({ command, mode }: ConfigEnv): UserConfigExport => {
             res.setHeader('Content-Type', 'image/png')
             res.setHeader('Cache-Control', 'public, max-age=86400')
             fs.createReadStream(file).pipe(res)
+          })
+        }
+      },
+      {
+        name: 'local-built-html',
+        configureServer (server) {
+          if (mode !== 'production') return
+          const htmlFile = path.resolve(__dirname, 'dist', 'index.html')
+          if (!fs.existsSync(htmlFile)) return
+          const html = fs.readFileSync(htmlFile, 'utf8')
+          server.middlewares.use((req, res, next) => {
+            const pathname = (req.url || '').split('?')[0]
+            const assetPath = pathname.startsWith('/@/') ? pathname.slice(2) : pathname
+            const assetRoot = path.resolve(__dirname, 'dist')
+            const asset = path.resolve(assetRoot, assetPath.slice(1))
+            if (req.method === 'GET' && ['/assets/', '/amap/', '/cesium/', '/model/', '/terrain/', '/geoid/'].some(dir => assetPath.startsWith(dir)) && asset.startsWith(assetRoot + path.sep)) {
+              if (!fs.existsSync(asset) || !fs.statSync(asset).isFile()) {
+                res.statusCode = 404
+                res.end()
+                return
+              }
+              res.statusCode = 200
+              res.setHeader('Content-Type', asset.endsWith('.js') ? 'application/javascript; charset=utf-8' : asset.endsWith('.css') ? 'text/css; charset=utf-8' : asset.endsWith('.png') ? 'image/png' : asset.endsWith('.svg') ? 'image/svg+xml' : asset.endsWith('.woff2') ? 'font/woff2' : asset.endsWith('.woff') ? 'font/woff' : asset.endsWith('.ttf') ? 'font/ttf' : 'application/octet-stream')
+              res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+              const stream = fs.createReadStream(asset)
+              stream.on('error', () => { if (!res.headersSent) res.statusCode = 404; res.end() })
+              stream.pipe(res)
+              return
+            }
+            if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html' ||
+              (!pathname.startsWith('/assets/') && !pathname.startsWith('/@') && !pathname.includes('.')))) {
+              res.statusCode = 200
+              res.setHeader('Content-Type', 'text/html; charset=utf-8')
+              res.end(html)
+              return
+            }
+            next()
           })
         }
       },
@@ -187,13 +234,9 @@ export default ({ command, mode }: ConfigEnv): UserConfigExport => {
     server: {
       port: 8089,
       host: '0.0.0.0',
+      ...(localPreview ? { strictPort: true, proxy: mapProxy } : {}),
       proxy: {
-        // 独立于 Java 后端地址；支持二维瓦片及三维 map1 瓦片。
-        '^/api/(?:map1/)?[0-9]+/[0-9]+/[0-9]+\\.png(?:\\?.*)?$': {
-          target: mapTarget || 'http://192.168.160.1:19922',
-          changeOrigin: true,
-          rewrite: (path) => path.replace(/^\/api/, '')
-        },
+        ...(localPreview ? {} : mapProxy),
         // 代理配置
         // '/api': {
         //   target: 'http://127.0.0.1:18082',
@@ -219,17 +262,18 @@ export default ({ command, mode }: ConfigEnv): UserConfigExport => {
             console.log('[Proxy] 原始路径:', path, '-> 代理路径:', newPath)
             return newPath
           },
-          configure: (proxy, options) => {
-            console.log('[Proxy] 代理配置已加载:', options.target) // 确认代理初始化
-            proxy.on('proxyReq', (proxyReq, req) => {
-              console.log(
-                '[Proxy] 代理目标:',
-                `${proxyReq.protocol}//${proxyReq.host}${proxyReq.path}`
-              )
-              console.log('[Proxy] 请求头:', proxyReq.getHeaders())
-            })
-            proxy.on('error', (err) => {
-              console.error('[Proxy] 错误:', err)
+          configure: (proxy) => {
+            let reported = false
+            proxy.on('proxyReq', () => { reported = false })
+            proxy.on('error', (err, _req, res) => {
+              if ('writeHead' in res && !res.headersSent) {
+                res.statusCode = 502
+                res.end('路径规划代理暂时不可用，请检查服务 172.20.63.238:9527')
+              }
+              if (!reported) {
+                reported = true
+                console.error('[路径规划代理] 连接失败:', err.code || err.message)
+              }
             })
           },
         },
@@ -288,4 +332,5 @@ export default ({ command, mode }: ConfigEnv): UserConfigExport => {
       }
     },
   })
+  return config
 }

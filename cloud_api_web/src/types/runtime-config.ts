@@ -34,6 +34,8 @@ export interface RuntimeConfig {
   /** 工地巡检部署隐藏其他专业菜单；默认关闭，仅布尔 true 开启 */
   constructionOnly?: boolean
   baseURL?: string
+  /** 可选地图瓦片地址；缺省沿用同源 /api/{z}/{x}/{y}.png */
+  mapTileURL?: string
   kmzURL?: string
   websocketURL?: string
   rtmpURL?: string

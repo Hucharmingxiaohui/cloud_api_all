@@ -42,7 +42,7 @@ watch(() => props.isLoading, (newValue) => {
     width: fit-content;
     height: 100px;
     background: transparent;
-    transition: -50% -50%;
+    transform: translate(-50%, -50%);
 
   }
 

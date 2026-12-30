@@ -318,6 +318,7 @@ export default defineComponent({
    * */
     const workspaceId = localStorage.getItem(ELocalStorageKey.WorkspaceId)!
     function getWatlineInfo (waylineId: string) {
+      if (!waylineId) return
       gethWaylineInfo(workspaceId, waylineId).then(res => {
         if (res.code !== 0) {
           return
@@ -332,18 +333,19 @@ export default defineComponent({
 
     function showWayline (lineArr: string[]) {
       const AMap = root.$aMap
-      if (!AMap) {
+      if (!AMap || !root.$map) {
         console.error('AMap is not defined')
         return
       }
       // console.log('lineArr', lineArr)
       // 将字符串坐标转换为数字数组并转换坐标系
+      if (!Array.isArray(lineArr) || !lineArr.length) return
       const convertedLineArr = lineArr.map(coordStr => {
         const [lng, lat] = JSON.parse(coordStr)
         return wgs84togcj02(lng, lat)
       })
       // 检查转换后的坐标是否有效
-      if (convertedLineArr.some(coord => coord.length !== 2 || coord.some(val => isNaN(val)))) {
+      if (convertedLineArr.some(coord => coord.length !== 2 || coord.some(val => !Number.isFinite(val)))) {
         // console.error('无效坐标')
         return
       }
@@ -383,13 +385,13 @@ export default defineComponent({
       root.$map.setFitView([polyline, ...markers])
     }
     function removeAllWayline () {
-      if (polyline) {
+      if (polyline && root.$map) {
         root.$map.remove(polyline)
-        polyline = null // 清空折线引用
       }
+      polyline = null // 清空折线引用
 
       markers.forEach(marker => {
-        root.$map.remove(marker)
+        if (root.$map) root.$map.remove(marker)
       })
       markers.length = 0 // 清空标注数组
     }

@@ -9,7 +9,7 @@
 </template>
 
 <script lang="ts">
-import { computed, defineComponent, onErrorCaptured } from 'vue'
+import { computed, defineComponent, onErrorCaptured, watch } from 'vue'
 import { useMyStore } from './store'
 import GMap from '/@/components/GMap.vue'
 import map from '/@/components/g-map/mapPanel.vue'

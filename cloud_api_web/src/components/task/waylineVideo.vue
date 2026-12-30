@@ -128,7 +128,7 @@ import DockControlPanel from '/@/components/devices/drone_control/dock-control.v
 import OutdoorRenderer from '/@/components/cloudRenderer/OutdoorRenderer.vue'
 
 const cloudRendererEnabled = computed(() => false)
-const isFlatMap = ref(!cloudRendererEnabled.value) // 是否二维地图
+const isFlatMap = ref(true) // 控制台保留航点与轨迹，不启用三维渲染
 watch(cloudRendererEnabled, enabled => { if (!enabled) isFlatMap.value = true })
 const isMounted = ref(false) // 是否已经完成初始化
 

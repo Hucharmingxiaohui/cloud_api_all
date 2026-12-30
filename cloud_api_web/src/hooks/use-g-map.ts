@@ -3,6 +3,7 @@ import { App, reactive } from 'vue'
 import { CURRENT_CONFIG as config } from '/@/api/http/config'
 import { AMapConfig } from '/@/constants/index'
 import { gcj02towgs84, wgs84togcj02 } from '/@/vendors/coordtransform'
+import { createMapTileLayerOptions } from '/@/common/url'
 // import '/@/amap/AMap3.js'
 import fanIcon from '/@/assets/v4/fan.gif'
 declare const AMap: any
@@ -32,13 +33,8 @@ export function useGMapManage () {
     }
     // 初始化
     state.aMap = AMap
-    const customLayer = new AMap.TileLayer({
-      getTileUrl: function (x, y, z) {
-        return `/api/${z}/${x}/${y}.png`
-      },
-      opacity: 1,
-      zIndex: 99,
-    })
+    // 本地预览不申请外网或服务器瓦片；部署时仍使用原有底图配置。
+    const customLayer = new AMap.TileLayer(createMapTileLayerOptions(config.mapTileURL, !import.meta.env.DEV))
     if (config.isAllowScaling) {
       state.map = new AMap.Map(container, {
         center: config.droneLocation,

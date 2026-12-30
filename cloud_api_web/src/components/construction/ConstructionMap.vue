@@ -1,8 +1,8 @@
 <template>
   <div class="construction-map">
     <div class="map-toolbar">
-      <div class="map-layer-switch"><button :class="{ active: !tilesEnabled }" @click="tilesEnabled = false">坐标示意</button><button :class="{ active: tilesEnabled }" @click="tilesEnabled = true">本地瓦片</button></div>
-      <span>{{ tilesEnabled ? '本地 /api 瓦片 · 需资源服务' : 'WGS84 坐标编辑 · 非实景底图' }}</span>
+      <div class="map-layer-switch"><button :class="{ active: !tilesEnabled }" @click="tilesEnabled = false">坐标示意</button><button :class="{ active: tilesEnabled }" @click="tilesEnabled = true">瓦片底图</button></div>
+      <span>{{ tilesEnabled ? '可选瓦片底图 · 默认不加载' : 'WGS84 坐标编辑 · 非实景底图' }}</span>
     </div>
     <svg ref="surface" viewBox="0 0 1000 640" preserveAspectRatio="xMidYMid meet" role="img" aria-label="施工区域交互地图" :class="{ drawing: drawMode }" @click="mapClick" @pointermove="dragMove" @pointerup="dragEnd" @pointercancel="dragEnd">
       <defs><pattern :id="gridId" width="50" height="50" patternUnits="userSpaceOnUse"><path d="M 50 0 L 0 0 0 50" fill="none" stroke="#244550" stroke-width="0.7" /></pattern></defs>
@@ -40,6 +40,8 @@
 /* global defineEmits, defineProps */
 import { computed, onMounted, ref, watch } from 'vue'
 import type { ConstructionArea, ConstructionPoint } from '../../types/construction'
+import type { RuntimeConfig } from '../../types/runtime-config'
+import { getMapTileUrl } from '../../common/url'
 import { demoDocks, validateBoundary } from './constructionModel'
 interface MapProps { areas: ConstructionArea[]; selectedId?: string; boundary?: ConstructionPoint[]; editable?: boolean }
 const props: MapProps = defineProps<MapProps>()
@@ -128,7 +130,7 @@ const tiles = computed(() => {
   const left = centerX.value - span.value / 2; const top = centerY.value - span.value * 0.32
   const items: { url: string; x: number; y: number; size: number }[] = []
   for (let x = Math.floor(left * n); x <= Math.floor((left + span.value) * n); x++) {
-    for (let y = Math.floor(top * n); y <= Math.floor((top + span.value * 0.64) * n); y++) items.push({ url: `/api/${z}/${x}/${y}.png`, x: (x / n - left) * 1000 / span.value, y: (y / n - top) * 1000 / span.value, size })
+    for (let y = Math.floor(top * n); y <= Math.floor((top + span.value * 0.64) * n); y++) items.push({ url: getMapTileUrl((window.CURRENT_CONFIG as RuntimeConfig | undefined)?.mapTileURL, z, x, y), x: (x / n - left) * 1000 / span.value, y: (y / n - top) * 1000 / span.value, size })
   }
   return items.slice(0, 80)
 })

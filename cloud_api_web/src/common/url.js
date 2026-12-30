@@ -14,3 +14,24 @@ export function getImageUrl (baseURL, path) {
     return baseURL + '/' + lastPath
   }
 }
+
+export function getMapTileUrl (mapTileURL, z, x, y) {
+  const path = `${z}/${x}/${y}.png`
+  const base = typeof mapTileURL === 'string' ? mapTileURL.trim() : ''
+  if (!base) return `/api/${path}`
+  if (base.includes('{z}') || base.includes('{x}') || base.includes('{y}')) {
+    return [z, x, y].every((v, i) => Number.isSafeInteger(v) && v >= 0)
+      ? base.replace(/\{([zxy])\}/g, (_, key) => ({ z, x, y })[key])
+      : ''
+  }
+  return getImageUrl(base, path)
+}
+
+export function createMapTileLayerOptions (mapTileURL, enabled = true) {
+  if (!enabled) return { tileUrl: '' }
+  return {
+    getTileUrl: (x, y, z) => getMapTileUrl(mapTileURL, z, x, y),
+    opacity: 1,
+    zIndex: 99
+  }
+}

@@ -64,6 +64,7 @@
 import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { CURRENT_CONFIG } from '/@/api/http/config'
+import { getMapTileUrl } from '/@/common/url'
 import { addFlightAirspace } from '/@/utils/flight-airspace'
 import { addMapDistance } from '/@/utils/map-distance'
 import { gcj02towgs84, wgs84togcj02 } from '/@/vendors/coordtransform'
@@ -494,7 +495,7 @@ onMounted(() => {
   }
   try {
     const tileLayer = new AMap.TileLayer({
-      getTileUrl: (x: number, y: number, z: number) => `/api/${z}/${x}/${y}.png`,
+      getTileUrl: (x: number, y: number, z: number) => getMapTileUrl(CURRENT_CONFIG.mapTileURL, z, x, y),
       opacity: 1,
       zIndex: 99
     })

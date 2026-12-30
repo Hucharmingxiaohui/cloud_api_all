@@ -690,19 +690,26 @@ const router = createRouter({
 })
 
 // 全局路由守卫
-router.beforeEach(async (to, from, next) => {
-  isLoading.value = true
-  // Read before components mount, including direct links and login redirects.
-  if (!to.path.startsWith('/pilot')) {
-    try { await loadCloudRendererConfig() } catch (error) {
-      message.warning('平台云渲染配置读取失败，暂不启用云渲染；请在云渲染配置页重新读取')
-    }
-  }
+router.beforeEach((to, from, next) => {
+  // 控制台沿用已挂载的工作区，不显示全局页面遮罩。
+  if (to.name !== 'remoteDebug') isLoading.value = true
+  else isLoading.value = false
   next()
 })
 
-router.afterEach(() => {
+router.afterEach((to) => {
+  // 控制台内返回或重定向时，不关闭其他页面仍在进行的导航遮罩。
+  if (to.name === 'remoteDebug') return
   isLoading.value = false
+})
+
+// 配置异步加载，不阻塞导航；设置页等显式读取方仍可直接 await 并处理失败。
+router.afterEach((to) => {
+  if (!to.path.startsWith('/pilot')) {
+    loadCloudRendererConfig().catch(() => {
+      message.warning('平台云渲染配置读取失败，暂不启用云渲染；请在云渲染配置页重新读取')
+    })
+  }
 })
 
 // 路由级错误处理：捕获懒加载组件失败等导航错误

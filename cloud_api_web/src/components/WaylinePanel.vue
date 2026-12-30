@@ -71,6 +71,16 @@
             </el-button>
           </router-link>
 
+          <el-button
+            type="primary"
+            style="margin-left: 10px;"
+            :loading="batchImportRunning"
+            :disabled="batchImportVisible || batchReportVisible"
+            @click="openBatchImport"
+          >
+            批量导入航线
+          </el-button>
+
           <el-button class="new_btn1" type="primary" style="margin-left: 10px;" @click="showConversionDialog = true">航线转换</el-button>
           <el-upload
             :before-upload="beforeUpload"
@@ -302,6 +312,60 @@
     </el-dialog>
   </div>
   <WaylineConversionDialog v-model="showConversionDialog" />
+  <el-dialog
+    v-model="batchImportVisible"
+    title="批量导入航线"
+    width="640px"
+    append-to-body
+    :close-on-click-modal="false"
+    :close-on-press-escape="!batchImportRunning"
+    :show-close="!batchImportRunning"
+  >
+    <p>选择一份或多份 KMZ 航线，逐份导入。单个文件失败不会影响后续文件。</p>
+    <el-button v-if="!batchImportRunning" type="primary" @click="chooseBatchFiles">选择 KMZ 文件</el-button>
+    <span v-else>正在导入：{{ batchCompleted }} / {{ batchTotal }}（当前：{{ batchCurrentFile }}）</span>
+    <p v-if="!batchImportRunning" class="batch-import-hint">可一次选择多份文件，也可再次选择追加。已选择 {{ batchFiles.length }} 份。</p>
+    <div v-if="batchFiles.length" class="batch-import-files">
+      <span v-for="item in batchFiles" :key="item.uid" class="batch-import-file">
+        {{ item.name }}
+        <button v-if="!batchImportRunning" type="button" :aria-label="`移除 ${item.name}`" @click="removeBatchFile(item.uid)">×</button>
+      </span>
+      <el-button v-if="!batchImportRunning && batchFiles.length > 1" link type="primary" @click="batchFiles = []">清空选择</el-button>
+    </div>
+    <template #footer>
+      <el-button :disabled="batchImportRunning" @click="batchImportVisible = false">取消</el-button>
+      <el-button type="primary" :loading="batchImportRunning" :disabled="batchImportRunning || batchFiles.length === 0" @click="startBatchImport">
+        开始导入{{ batchFiles.length ? `（${batchFiles.length} 份）` : '' }}
+      </el-button>
+    </template>
+  </el-dialog>
+  <el-dialog
+    v-model="batchReportVisible"
+    title="批量导入结果"
+    width="680px"
+    append-to-body
+    :close-on-click-modal="false"
+    :close-on-press-escape="!batchImportRunning"
+    :show-close="!batchImportRunning"
+  >
+    <p v-if="batchImportRunning">正在导入：{{ batchCompleted }} / {{ batchTotal }}，剩余 {{ batchTotal - batchCompleted }} 份，尚未完成。</p>
+    <p v-if="batchTotal">
+      {{ batchImportRunning ? '当前已处理' : '共导入' }} {{ batchReportItems.length }} 份，成功 {{ batchSuccessCount }} 份，失败 {{ batchFailureCount }} 份。
+    </p>
+    <el-table v-if="batchReportItems.length" :data="batchReportItems" border max-height="360" row-key="uid">
+      <el-table-column prop="name" label="文件" min-width="200" show-overflow-tooltip />
+      <el-table-column label="结果" width="82">
+        <template #default="{ row }">
+          <span :class="row.success ? 'batch-import-success' : 'batch-import-failure'">{{ row.success ? '成功' : '失败' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column prop="message" label="说明" min-width="240" />
+    </el-table>
+    <template #footer>
+      <el-button v-if="batchReportVisible && !batchImportRunning && batchFiles.length" @click="startBatchImport">重试剩余失败文件（{{ batchFiles.length }} 份）</el-button>
+      <el-button :loading="batchImportRunning" :disabled="batchImportRunning" @click="batchReportVisible = false">关闭</el-button>
+    </template>
+  </el-dialog>
 </template>
 
 <script lang="ts" setup>
@@ -327,6 +391,7 @@ import { uuidv4 } from '/@/utils/uuid'
 import { PostElementsBody } from '/@/types/mapLayer'
 import { useGMapCover } from '/@/hooks/use-g-map-cover'
 import { copyText } from '/@/utils/copy-text'
+import { importKmzFiles } from './wayline/batchImportKmz'
 import {
   generateLineContent,
   generatePointContent,
@@ -463,6 +528,17 @@ const updateDroneOption = (value) => {
 }
 const showSelectDialog = ref(false)
 const showConversionDialog = ref(false)
+const batchImportVisible = ref(false)
+const batchReportVisible = ref(false)
+const batchImportRunning = ref(false)
+const batchTotal = ref(0)
+const batchCompleted = ref(0)
+const batchCurrentFile = ref('')
+const batchFiles = ref<Array<{ uid: number; file: File; name: string }>>([])
+const batchReportItems = ref<Array<{ uid: number; name: string; success: boolean; message: string }>>([])
+const batchSuccessCount = computed(() => batchReportItems.value.filter(item => item.success).length)
+const batchFailureCount = computed(() => batchReportItems.value.length - batchSuccessCount.value)
+let nextBatchUid = 0
 // ==========================================================================跳转到航点界面==========================================================================================================
 // -----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -815,6 +891,97 @@ const uploadFile = async () => {
     })
   })
 }
+
+function openBatchImport () {
+  batchReportVisible.value = false
+  batchFiles.value = []
+  batchReportItems.value = []
+  batchImportVisible.value = true
+}
+
+function chooseBatchFiles () {
+  if (batchImportRunning.value) return
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = '.kmz,application/vnd.google-earth.kmz,application/zip'
+  input.multiple = true
+  input.hidden = true
+  const cleanup = () => input.remove()
+  input.addEventListener('change', () => {
+    const files = Array.from(input.files || [])
+    cleanup()
+    if (batchImportRunning.value || !batchImportVisible.value) return
+    const selected = batchFiles.value.slice()
+    const unsupported: string[] = []
+    const duplicated: Array<{ uid: number; file: File; name: string }> = []
+    for (const file of files) {
+      if (!/\.kmz$/i.test(file.name)) {
+        unsupported.push(file.name)
+        continue
+      }
+      const existing = selected.find(item => item.name === file.name && item.file.size === file.size && item.file.lastModified === file.lastModified)
+      if (existing) {
+        duplicated.push(existing)
+      } else {
+        selected.push({ uid: ++nextBatchUid, file, name: file.name })
+      }
+    }
+    batchFiles.value = selected
+    batchReportVisible.value = false
+    batchReportItems.value = []
+    if (unsupported.length) {
+      ElMessage.warning(`已跳过非 KMZ 文件：${unsupported.join('、')}`)
+    } else if (duplicated.length) {
+      ElMessage.info(`已忽略 ${duplicated.length} 份重复选择的文件，不会重复导入`)
+    }
+  })
+  input.addEventListener('cancel', cleanup)
+  document.body.appendChild(input)
+  input.click()
+}
+
+function removeBatchFile (uid: number) {
+  if (batchImportRunning.value) return
+  batchFiles.value = batchFiles.value.filter(item => item.uid !== uid)
+}
+
+async function startBatchImport () {
+  if (batchImportRunning.value) return
+  const pending = batchFiles.value.slice()
+  if (!pending.length) return
+  const currentWorkspaceId = workspaceId
+  batchImportRunning.value = true
+  batchImportVisible.value = false
+  batchReportVisible.value = true
+  batchReportItems.value = []
+  batchTotal.value = pending.length
+  batchCompleted.value = 0
+  batchCurrentFile.value = pending[0].name
+  let imported = false
+  try {
+    await importKmzFiles(
+      currentWorkspaceId,
+      pending.map(item => item.file),
+      importSubKmzFile,
+      (result, completed) => {
+        if (currentWorkspaceId !== workspaceId) return
+        const fileItem = pending[completed - 1]
+        batchReportItems.value = [...batchReportItems.value, { ...result, name: fileItem.name, uid: fileItem.uid }]
+        if (result.success) batchFiles.value = batchFiles.value.filter(item => item.uid !== fileItem.uid)
+        imported = imported || result.success
+        batchCompleted.value = completed
+        batchCurrentFile.value = pending[completed]?.name || ''
+      }
+    )
+  } finally {
+    batchImportRunning.value = false
+    batchCurrentFile.value = ''
+    if (imported && currentWorkspaceId === workspaceId) {
+      canRefresh.value = true
+      await Promise.resolve(getWaylines()).catch(() => {})
+    }
+  }
+}
 </script>
 
 <style lang="scss" scoped>
@@ -918,6 +1085,48 @@ const uploadFile = async () => {
   background-color: rgba(7, 75, 208, 1);
   // height: 40px;
   border: 1px solid rgba(0, 64, 147, 1);
+}
+
+.batch-import-hint {
+  margin: 12px 0 6px;
+  color: #8795a8;
+  font-size: 12px;
+}
+
+.batch-import-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.batch-import-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid rgba(64, 158, 255, 0.45);
+  border-radius: 4px;
+  background: rgba(0, 52, 152, 0.16);
+  color: #e0edff;
+}
+
+.batch-import-file button {
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.batch-import-success {
+  color: #00ee8b;
+}
+
+.batch-import-failure {
+  color: #ff7875;
 }
 
 .okbtn:hover {
